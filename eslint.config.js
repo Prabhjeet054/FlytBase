@@ -14,4 +14,23 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': 'error',
     },
   },
+  {
+    files: ['packages/shared/src/state/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'Date',
+          property: 'now',
+          message: 'State reducer/selectors must remain pure; use event.recordedAt/occurredAt.',
+        },
+        {
+          object: 'Math',
+          property: 'random',
+          message: 'State reducer/selectors must remain pure and deterministic.',
+        },
+      ],
+    },
+  },
 );

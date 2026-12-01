@@ -184,3 +184,34 @@ export {
   telemetryValueSchema,
 } from './schemas/telemetry.js';
 export type { Telemetry, TelemetrySeverity, TelemetryValue } from './schemas/telemetry.js';
+export {
+  GapError,
+  activeZones,
+  buildState,
+  createInitialState,
+  dronesSeeingPoint,
+  participantsByTeam,
+  pendingAcks,
+  reduce,
+  unreadFor,
+  zonesContaining,
+} from './state/index.js';
+export type {
+  AlertsState,
+  AnnotationState,
+  BookmarkState,
+  DroneState,
+  DroneStreamStateValue,
+  DroneTelemetryField,
+  DroneWarning,
+  EntityPosition,
+  HandoverNoteState,
+  IncidentState,
+  IncidentSummaryState,
+  InviteState,
+  LiveShareState,
+  MediaState,
+  ParticipantPresence,
+  ParticipantState,
+  TeamState,
+} from './state/index.js';

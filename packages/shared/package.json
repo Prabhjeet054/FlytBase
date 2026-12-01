@@ -21,11 +21,13 @@
     "test": "pnpm -w exec vitest run packages/shared"
   },
   "devDependencies": {
+    "fast-check": "^4.11.0",
     "tsup": "^8.5.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {
     "@turf/boolean-point-in-polygon": "^7.4.0",
+    "immer": "^11.2.14",
     "zod": "^4.6.7"
   }
 }
