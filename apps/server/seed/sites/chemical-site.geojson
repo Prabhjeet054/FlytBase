@@ -1,0 +1,296 @@
+{
+  "type": "FeatureCollection",
+  "id": "chemical-site",
+  "properties": {
+    "name": "Chemical Storage Site",
+    "center": { "lat": 37.4, "lng": -121.9 }
+  },
+  "bbox": [-121.901, 37.399, -121.899, 37.401],
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "label": "Warehouse W1", "category": "warehouse" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90086, 37.40076],
+            [-121.90053, 37.40076],
+            [-121.90053, 37.40047],
+            [-121.90086, 37.40047],
+            [-121.90086, 37.40076]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Warehouse W2", "category": "warehouse" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90043, 37.40076],
+            [-121.9001, 37.40076],
+            [-121.9001, 37.40047],
+            [-121.90043, 37.40047],
+            [-121.90043, 37.40076]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Warehouse W3", "category": "warehouse" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.9, 37.40076],
+            [-121.89967, 37.40076],
+            [-121.89967, 37.40047],
+            [-121.9, 37.40047],
+            [-121.9, 37.40076]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 1", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90079, 37.4003],
+            [-121.90067, 37.4003],
+            [-121.90067, 37.40018],
+            [-121.90079, 37.40018],
+            [-121.90079, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 2", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90059, 37.4003],
+            [-121.90047, 37.4003],
+            [-121.90047, 37.40018],
+            [-121.90059, 37.40018],
+            [-121.90059, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 3", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90039, 37.4003],
+            [-121.90027, 37.4003],
+            [-121.90027, 37.40018],
+            [-121.90039, 37.40018],
+            [-121.90039, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 4", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90019, 37.4003],
+            [-121.90007, 37.4003],
+            [-121.90007, 37.40018],
+            [-121.90019, 37.40018],
+            [-121.90019, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 5", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.89999, 37.4003],
+            [-121.89987, 37.4003],
+            [-121.89987, 37.40018],
+            [-121.89999, 37.40018],
+            [-121.89999, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Tank 6", "category": "tank" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.89979, 37.4003],
+            [-121.89967, 37.4003],
+            [-121.89967, 37.40018],
+            [-121.89979, 37.40018],
+            [-121.89979, 37.4003]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Building A", "category": "building" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90086, 37.39993],
+            [-121.90062, 37.39993],
+            [-121.90062, 37.39972],
+            [-121.90086, 37.39972],
+            [-121.90086, 37.39993]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Building B", "category": "building" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90055, 37.39993],
+            [-121.90031, 37.39993],
+            [-121.90031, 37.39972],
+            [-121.90055, 37.39972],
+            [-121.90055, 37.39993]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Building C", "category": "building" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.90024, 37.39993],
+            [-121.9, 37.39993],
+            [-121.9, 37.39972],
+            [-121.90024, 37.39972],
+            [-121.90024, 37.39993]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Building D", "category": "building" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.89993, 37.39993],
+            [-121.89969, 37.39993],
+            [-121.89969, 37.39972],
+            [-121.89993, 37.39972],
+            [-121.89993, 37.39993]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "label": "Gate",
+        "category": "gate",
+        "labelPosition": [-121.90091, 37.39945]
+      },
+      "geometry": { "type": "Point", "coordinates": [-121.90091, 37.3992] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "label": "Access road west",
+        "category": "road",
+        "labelPosition": [-121.9005, 37.40092]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-121.90096, 37.39918],
+          [-121.90096, 37.40096],
+          [-121.90072, 37.401]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "label": "Access road east",
+        "category": "road",
+        "labelPosition": [-121.89957, 37.40092]
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-121.89957, 37.39918],
+          [-121.89957, 37.40096],
+          [-121.89978, 37.401]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Gas shut-off valve 1", "category": "valve" },
+      "geometry": { "type": "Point", "coordinates": [-121.90051, 37.40038] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Gas shut-off valve 2", "category": "valve" },
+      "geometry": { "type": "Point", "coordinates": [-121.89963, 37.40042] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Hydrant 1", "category": "hydrant" },
+      "geometry": { "type": "Point", "coordinates": [-121.90035, 37.3996] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Hydrant 2", "category": "hydrant", "labelOffset": [12, 12] },
+      "geometry": { "type": "Point", "coordinates": [-121.8997, 37.40005] }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Solvent store", "category": "solvent" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.89956, 37.39985],
+            [-121.89938, 37.39985],
+            [-121.89938, 37.39964],
+            [-121.89956, 37.39964],
+            [-121.89956, 37.39985]
+          ]
+        ]
+      }
+    }
+  ]
+}

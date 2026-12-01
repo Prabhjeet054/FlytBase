@@ -4,6 +4,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   PUBLIC_BASE_URL: z.string().url(),
   OPERATOR_PASSCODE: z.string().min(1),
+  OPERATOR_DISPLAY_NAME: z.string().trim().min(1).optional(),
   SIM_API_KEY: z.string().min(1),
   SESSION_SECRET: z.string().min(1),
   UPLOAD_DIR: z.string().min(1),

@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import type { KeyboardEvent, MouseEvent } from 'react';
+import { getSite, type LatLng, type SiteFeature, type SiteFeatureCollection } from '../api';
 import { Icon } from './Icon';
 
 const contours = [
@@ -11,14 +14,65 @@ const contours = [
   'M460-20c-18 83 54 94 36 162s-77 108-29 167 92 66 77 124',
 ];
 
-export default function MapCanvas() {
+interface MapCanvasProps {
+  siteId?: string;
+  location?: LatLng;
+  interactive?: boolean;
+  onLocationChange?: (location: LatLng) => void;
+}
+
+const defaultBounds: SiteFeatureCollection['bbox'] = [-121.902, 37.398, -121.898, 37.402];
+
+export default function MapCanvas({
+  siteId,
+  location,
+  interactive = false,
+  onLocationChange,
+}: MapCanvasProps) {
+  const siteQuery = useQuery({
+    queryKey: ['site', siteId],
+    queryFn: () => getSite(siteId ?? ''),
+    enabled: Boolean(siteId),
+    staleTime: 300_000,
+    retry: false,
+  });
+  const site = siteQuery.data;
+  const bounds = site?.bbox ?? fallbackBounds(location);
+  const chooseLocation = (event: MouseEvent<HTMLDivElement>) => {
+    if (!interactive || !onLocationChange) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+    onLocationChange({
+      lat: bounds[3] - y * (bounds[3] - bounds[1]),
+      lng: bounds[0] + x * (bounds[2] - bounds[0]),
+    });
+  };
+  const chooseCenter = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.key === 'Enter' || event.key === ' ') && interactive && onLocationChange) {
+      event.preventDefault();
+      onLocationChange({
+        lat: (bounds[1] + bounds[3]) / 2,
+        lng: (bounds[0] + bounds[2]) / 2,
+      });
+    }
+  };
+  const showDemoContent = !siteId && !location;
+
   return (
-    <div className="map-canvas">
+    <div
+      className={`map-canvas ${interactive ? 'map-canvas-interactive' : ''}`}
+      onClick={chooseLocation}
+      onKeyDown={chooseCenter}
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      aria-label={interactive ? 'Incident location map. Activate to place the marker.' : undefined}
+    >
       <div className="map-graticule" />
       <svg
         className="map-contours"
         viewBox="0 0 540 440"
-        preserveAspectRatio="xMidYMid slice"
+        preserveAspectRatio="none"
         aria-hidden="true"
       >
         {contours.map((contour) => (
@@ -30,43 +84,168 @@ export default function MapCanvas() {
         />
         <path className="map-road" d="M60 440c31-97 46-126 130-157s108-25 149-88 63-98 123-135" />
       </svg>
-      <div className="map-sector-label">
-        SEARCH SECTOR 03 <span>ACTIVE</span>
-      </div>
-      <div className="map-distance distance-one">0.5 km</div>
-      <div className="map-distance distance-two">1 km</div>
-      <span className="map-coordinate coordinate-top">34°08′18″ N</span>
-      <span className="map-coordinate coordinate-bottom">117°43′16″ W</span>
-      <div className="map-boundary">
-        <span className="boundary-point boundary-point-a" />
-        <span className="boundary-point boundary-point-b" />
-        <span className="boundary-point boundary-point-c" />
-        <span className="boundary-point boundary-point-d" />
-      </div>
-      <div className="map-waypoint waypoint-alpha">
-        <span className="waypoint-pulse">
-          <Icon name="people" size={16} />
-        </span>
-        <span>TEAM ALPHA</span>
-      </div>
-      <div className="map-waypoint waypoint-bravo">
-        <span className="waypoint-pulse waypoint-bravo-icon">
-          <Icon name="people" size={15} />
-        </span>
-        <span>TEAM BRAVO</span>
-      </div>
-      <div className="map-waypoint waypoint-drone">
-        <span className="waypoint-pulse waypoint-drone-icon">
-          <Icon name="drone" size={16} />
-        </span>
-        <span>
-          UAV 02 <i>LIVE</i>
-        </span>
-      </div>
-      <div className="map-center-crosshair">
-        <span>+</span>
-      </div>
-      <div className="map-attribution">FIELD/LINK · TOPOGRAPHIC VIEW</div>
+      {site && (
+        <svg
+          className="map-site-layer"
+          viewBox="0 0 540 440"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`Shared site layer: ${site.properties.name}`}
+        >
+          <title>{site.properties.name}</title>
+          {site.features.map((feature, index) => (
+            <SiteFeatureShape
+              feature={feature}
+              key={`${feature.properties.label}-${index}`}
+              bounds={bounds}
+            />
+          ))}
+        </svg>
+      )}
+      {siteQuery.error && (
+        <div className="map-site-error" role="alert">
+          Could not load the shared site layer: {siteQuery.error.message}
+        </div>
+      )}
+      {site && (
+        <div className="map-site-chip">
+          <Icon name="layers" size={14} /> Shared site layer · {site.properties.name}
+        </div>
+      )}
+      {showDemoContent && (
+        <>
+          <div className="map-sector-label">
+            SEARCH SECTOR 03 <span>ACTIVE</span>
+          </div>
+          <div className="map-distance distance-one">0.5 km</div>
+          <div className="map-distance distance-two">1 km</div>
+          <span className="map-coordinate coordinate-top">34°08′18″ N</span>
+          <span className="map-coordinate coordinate-bottom">117°43′16″ W</span>
+          <div className="map-boundary">
+            <span className="boundary-point boundary-point-a" />
+            <span className="boundary-point boundary-point-b" />
+            <span className="boundary-point boundary-point-c" />
+            <span className="boundary-point boundary-point-d" />
+          </div>
+          <div className="map-waypoint waypoint-alpha">
+            <span className="waypoint-pulse">
+              <Icon name="people" size={16} />
+            </span>
+            <span>TEAM ALPHA</span>
+          </div>
+          <div className="map-waypoint waypoint-bravo">
+            <span className="waypoint-pulse waypoint-bravo-icon">
+              <Icon name="people" size={15} />
+            </span>
+            <span>TEAM BRAVO</span>
+          </div>
+          <div className="map-waypoint waypoint-drone">
+            <span className="waypoint-pulse waypoint-drone-icon">
+              <Icon name="drone" size={16} />
+            </span>
+            <span>
+              UAV 02 <i>LIVE</i>
+            </span>
+          </div>
+          <div className="map-center-crosshair">
+            <span>+</span>
+          </div>
+        </>
+      )}
+      {location && (
+        <svg
+          className="map-incident-layer"
+          viewBox="0 0 540 440"
+          preserveAspectRatio="none"
+          aria-label={`Incident location ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`}
+          role="img"
+        >
+          <g transform={`translate(${project(location.lng, location.lat, bounds).join(' ')})`}>
+            <circle className="incident-marker-halo" r="20" />
+            <circle className="incident-marker-point" r="8" />
+            <path className="incident-marker-cross" d="M-14 0h28M0-14v28" />
+            <text className="incident-marker-label" x="14" y="-12">
+              INCIDENT
+            </text>
+          </g>
+        </svg>
+      )}
+      {showDemoContent && (
+        <>
+          <div className="map-live-chip">
+            <span className="live-dot" /> Map data current
+          </div>
+          <div className="map-attribution">FIELD/LINK · TOPOGRAPHIC VIEW</div>
+        </>
+      )}
+      {!showDemoContent && (
+        <div className="map-attribution">FIELD/LINK · SHARED OPERATIONAL MAP</div>
+      )}
     </div>
   );
+}
+
+function SiteFeatureShape({
+  feature,
+  bounds,
+}: {
+  feature: SiteFeature;
+  bounds: SiteFeatureCollection['bbox'];
+}) {
+  const geometry = feature.geometry;
+  const points =
+    geometry.type === 'Point'
+      ? [geometry.coordinates]
+      : geometry.type === 'LineString'
+        ? geometry.coordinates
+        : geometry.coordinates[0];
+  const anchor = feature.properties.labelPosition
+    ? { lng: feature.properties.labelPosition[0], lat: feature.properties.labelPosition[1] }
+    : points.reduce(
+        (total, [lng, lat]) => ({
+          lng: total.lng + lng / points.length,
+          lat: total.lat + lat / points.length,
+        }),
+        { lng: 0, lat: 0 },
+      );
+  const projected = points.map(([lng, lat]) => project(lng, lat, bounds));
+  const [offsetX, offsetY] = feature.properties.labelOffset ?? [0, -6];
+
+  return (
+    <g className={`site-feature site-feature-${feature.properties.category}`}>
+      {geometry.type === 'Point' && (
+        <circle className="site-feature-point" cx={projected[0][0]} cy={projected[0][1]} r="4" />
+      )}
+      {geometry.type === 'LineString' && (
+        <polyline points={projected.map((point) => point.join(',')).join(' ')} />
+      )}
+      {geometry.type === 'Polygon' && (
+        <polygon points={projected.map((point) => point.join(',')).join(' ')} />
+      )}
+      <text
+        className="site-feature-label"
+        x={project(anchor.lng, anchor.lat, bounds)[0] + offsetX}
+        y={project(anchor.lng, anchor.lat, bounds)[1] + offsetY}
+      >
+        {feature.properties.label}
+      </text>
+    </g>
+  );
+}
+
+function fallbackBounds(location?: LatLng): SiteFeatureCollection['bbox'] {
+  if (!location) return defaultBounds;
+  const delta = 0.002;
+  return [location.lng - delta, location.lat - delta, location.lng + delta, location.lat + delta];
+}
+
+function project(
+  lng: number,
+  lat: number,
+  bounds: SiteFeatureCollection['bbox'],
+): [number, number] {
+  return [
+    ((lng - bounds[0]) / (bounds[2] - bounds[0])) * 540,
+    ((bounds[3] - lat) / (bounds[3] - bounds[1])) * 440,
+  ];
 }

@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import { type PrismaClient } from '@prisma/client';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
+import { registerApiRoutes } from './apiRoutes.js';
 import type { Config } from './config.js';
 import type { EventStore } from './events/eventStore.js';
 
@@ -33,10 +34,13 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   app.decorate('eventStore', eventStore);
 
   await app.register(cors, {
+    credentials: true,
     origin(origin, callback) {
       callback(null, origin === config.PUBLIC_BASE_URL);
     },
   });
+
+  registerApiRoutes(app, config, prisma, eventStore);
 
   app.get('/health', async (_request, reply) => {
     try {

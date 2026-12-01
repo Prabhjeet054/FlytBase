@@ -2978,3 +2978,564 @@ input:focus-visible {
     background: #fff;
   }
 }
+
+.operator-console-page {
+  min-height: 100dvh;
+  color: var(--text);
+  background: var(--page);
+}
+
+.operator-loading,
+.incident-loading {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+
+.operator-console-header {
+  position: sticky;
+  z-index: 8;
+  top: 0;
+  display: flex;
+  min-height: 70px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px clamp(18px, 5vw, 72px);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.operator-console-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.operator-console-header-actions .button {
+  min-height: 44px;
+}
+
+.operator-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.operator-console-content {
+  width: min(1120px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 40px 0 64px;
+}
+
+.operator-console-intro {
+  margin-bottom: 28px;
+}
+
+.operator-console-intro .eyebrow {
+  margin: 0 0 8px;
+}
+
+.operator-console-intro h1 {
+  margin: 0;
+  font-size: clamp(28px, 4vw, 38px);
+  letter-spacing: -0.04em;
+}
+
+.operator-console-intro > p:last-child {
+  margin: 10px 0 0;
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+
+.incident-create-card,
+.operator-incident-list {
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.incident-create-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 32px;
+}
+
+.incident-create-heading,
+.incident-location-heading,
+.operator-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.incident-create-heading {
+  margin-bottom: 6px;
+}
+
+.incident-create-heading .eyebrow {
+  margin: 0 0 7px;
+}
+
+.incident-create-heading h2,
+.operator-section-heading h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.incident-create-step,
+.operator-section-heading > span {
+  color: var(--text-muted);
+  font:
+    12px ui-monospace,
+    monospace;
+}
+
+.field-label {
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.field-label > span {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.operator-input {
+  width: 100%;
+  min-height: 50px;
+  padding: 0 14px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+  font: inherit;
+}
+
+.incident-type-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.incident-type-field legend {
+  margin-bottom: 10px;
+}
+
+.incident-type-options {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.incident-type-option {
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+  font: inherit;
+  cursor: pointer;
+}
+
+.incident-type-option.selected {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.incident-location-heading {
+  align-items: flex-end;
+  margin-top: 6px;
+}
+
+.incident-location-heading p {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.incident-location-heading output {
+  color: var(--text-secondary);
+  font:
+    12px ui-monospace,
+    monospace;
+}
+
+.incident-location-map {
+  position: relative;
+  height: 330px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--disconnected, #ff716b);
+  font-size: 14px;
+}
+
+.operator-incident-sections {
+  display: grid;
+  gap: 24px;
+}
+
+.operator-section-heading {
+  margin-bottom: 17px;
+}
+
+.operator-empty-state {
+  margin: 0;
+  padding: 18px 0 4px;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.operator-incident-cards {
+  display: grid;
+  gap: 9px;
+}
+
+.operator-incident-card {
+  display: grid;
+  min-height: 70px;
+  grid-template-columns: 90px minmax(160px, 1.4fr) minmax(120px, 1fr) minmax(150px, 1fr) 20px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--page);
+  text-decoration: none;
+}
+
+.operator-incident-card:hover {
+  border-color: var(--accent);
+}
+
+.operator-incident-card > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-incident-card > span:not(.operator-incident-status),
+.operator-incident-card time {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.operator-incident-status {
+  width: max-content;
+  padding: 5px 7px;
+  border-radius: 4px;
+  font:
+    700 10px ui-monospace,
+    monospace;
+}
+
+.operator-incident-status.active {
+  color: var(--live);
+  background: color-mix(in srgb, var(--live) 12%, var(--panel));
+}
+
+.operator-incident-status.ended {
+  color: var(--text-muted);
+  background: var(--panel-raised);
+}
+
+.incident-status-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+
+.incident-status-bar > strong {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 630;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.incident-status-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 4px;
+  font:
+    700 10px ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+}
+
+.incident-status-pill.active {
+  color: var(--live);
+  background: color-mix(in srgb, var(--live) 12%, var(--panel));
+}
+
+.incident-status-pill.ended {
+  color: var(--text-secondary);
+  background: var(--panel-raised);
+}
+
+.incident-status-elapsed {
+  flex: none;
+  color: var(--text-secondary);
+  font:
+    12px ui-monospace,
+    monospace;
+}
+
+.workspace-incident-title {
+  flex: 1;
+}
+
+.workspace-incident-title .incident-status-bar {
+  min-width: 0;
+}
+
+.incident-location-map .map-canvas-interactive,
+.map-canvas-interactive {
+  cursor: crosshair;
+}
+
+.map-canvas-interactive:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.map-site-layer,
+.map-incident-layer {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.map-incident-layer {
+  z-index: 3;
+}
+
+.site-feature polygon {
+  fill: rgba(215, 187, 105, 0.16);
+  stroke: rgba(239, 209, 127, 0.85);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+
+.site-feature line,
+.site-feature polyline {
+  fill: none;
+  stroke: rgba(239, 209, 127, 0.9);
+  stroke-dasharray: 6 4;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.site-feature-point {
+  fill: #f0c75e;
+  stroke: #2b2616;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.site-feature-label {
+  fill: #fff4cd;
+  stroke: rgba(15, 23, 24, 0.85);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font:
+    10px ui-monospace,
+    monospace;
+  text-anchor: middle;
+}
+
+.site-feature-valve .site-feature-point,
+.site-feature-hydrant .site-feature-point {
+  fill: #ff9a65;
+}
+
+.site-feature-road polyline {
+  stroke: rgba(239, 209, 127, 0.6);
+  stroke-dasharray: 8 5;
+}
+
+.site-feature-water polygon,
+.site-feature-water polyline {
+  fill: rgba(80, 155, 192, 0.2);
+  stroke: #72bbd5;
+}
+
+.incident-marker-halo {
+  fill: rgba(255, 88, 82, 0.25);
+  stroke: #ff706a;
+  stroke-width: 2;
+}
+
+.incident-marker-point {
+  fill: #ff534d;
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.incident-marker-cross {
+  stroke: #fff;
+  stroke-width: 1.4;
+}
+
+.incident-marker-label {
+  fill: #fff;
+  stroke: rgba(10, 15, 18, 0.8);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font:
+    700 10px ui-monospace,
+    monospace;
+}
+
+.map-site-chip,
+.map-site-error {
+  position: absolute;
+  z-index: 4;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  max-width: calc(100% - 100px);
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  color: #fff4cd;
+  border: 1px solid rgba(239, 209, 127, 0.5);
+  border-radius: 6px;
+  background: rgba(15, 23, 24, 0.88);
+  font-size: 12px;
+}
+
+.map-site-error {
+  top: auto;
+  bottom: 40px;
+  color: #ffd3cf;
+  border-color: rgba(255, 112, 106, 0.6);
+}
+
+.incident-loading {
+  color: var(--text-secondary);
+  background: var(--page);
+}
+
+@media (max-width: 767px) {
+  .operator-console-header {
+    min-height: 64px;
+    padding: 8px 14px;
+  }
+
+  .operator-console-header-actions {
+    gap: 7px;
+  }
+
+  .operator-identity {
+    display: none;
+  }
+
+  .operator-console-content {
+    width: calc(100% - 28px);
+    padding-top: 25px;
+  }
+
+  .incident-type-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .incident-location-map {
+    height: 280px;
+  }
+
+  .operator-incident-card {
+    grid-template-columns: 80px minmax(0, 1fr) 18px;
+    gap: 7px 10px;
+  }
+
+  .operator-incident-card > strong {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .operator-incident-card > span:not(.operator-incident-status) {
+    grid-column: 2;
+  }
+
+  .operator-incident-card time {
+    display: none;
+  }
+
+  .operator-incident-card > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .incident-location-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .incident-location-heading output {
+    font-size: 11px;
+  }
+
+  .incident-status-bar {
+    gap: 6px;
+  }
+
+  .incident-status-bar > strong {
+    max-width: 34vw;
+    font-size: 12px;
+  }
+
+  .incident-status-bar.compact {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 3px;
+  }
+
+  .incident-status-bar.compact .incident-status-elapsed {
+    margin-left: 1px;
+    font-size: 10px;
+  }
+
+  .incident-status-bar.compact > strong {
+    flex-basis: calc(100% - 80px);
+    max-width: none;
+    order: 2;
+  }
+
+  .incident-status-bar.compact .incident-status-elapsed {
+    order: 3;
+  }
+
+  .workspace-incident-title .incident-status-bar > strong {
+    max-width: 28vw;
+  }
+}

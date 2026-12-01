@@ -1,8 +1,11 @@
 import { lazy, Suspense, useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Link, Navigate, useParams } from 'react-router-dom';
+import { ApiError, getOperatorIncident, getParticipantIncident } from '../api';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
+import { IncidentStatusBar } from './IncidentStatusBar';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 
@@ -327,15 +330,41 @@ function PanelDivider() {
 export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const layoutMode = useLayoutMode();
   const params = useParams();
-  const incidentId = params.incidentId ?? params.id ?? 'north-ridge-042';
+  const incidentId = params.incidentId ?? params.id ?? '';
+  const incidentQuery = useQuery({
+    queryKey: ['incident', mode, incidentId],
+    queryFn: () =>
+      mode === 'operator' ? getOperatorIncident(incidentId) : getParticipantIncident(incidentId),
+    enabled: incidentId.length > 0,
+    retry: false,
+  });
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
   const previousSheetLevel = useRef(sheetLevel);
   const addToast = useUiStore((state) => state.addToast);
-  const title = 'North Ridge Search & Rescue';
   const isOperator = mode === 'operator';
+
+  if (incidentQuery.isPending) {
+    return (
+      <main className="incident-loading" aria-busy="true">
+        Loading incident…
+      </main>
+    );
+  }
+  if (incidentQuery.error instanceof ApiError && incidentQuery.error.status === 401 && isOperator) {
+    return <Navigate to="/ops" replace />;
+  }
+  if (!incidentQuery.isSuccess) {
+    return (
+      <main className="incident-loading" role="alert">
+        {incidentQuery.error?.message ?? 'Incident not found.'}
+      </main>
+    );
+  }
+
+  const { incident, serverTime } = incidentQuery.data;
 
   function handleShareAction(action: string) {
     setShareOpen(false);
@@ -361,17 +390,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     >
       {layoutMode === 'phone' ? (
         <header className="mobile-status-bar">
-          <div className="mobile-incident-copy">
-            <span className="mobile-live">
-              <span className="live-dot" /> LIVE
-            </span>
-            <strong>{title}</strong>
-          </div>
+          <IncidentStatusBar incident={incident} serverTime={serverTime} compact />
           <div className="mobile-status-actions">
-            <div className="mobile-status-topline">
-              <span className="elapsed-time">00:42:18</span>
-              <ThemeToggle />
-            </div>
+            <ThemeToggle />
             <FreshnessBadge state="live" />
           </div>
         </header>
@@ -386,16 +407,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             </span>
           </Link>
           <div className="workspace-incident-title">
-            <span className="incident-status">
-              <span className="live-dot" /> ACTIVE
-            </span>
-            <strong>{title}</strong>
-            <span className="incident-id">NR-042</span>
+            <IncidentStatusBar incident={incident} serverTime={serverTime} />
+            <span className="incident-id">{incident.id.slice(0, 8).toUpperCase()}</span>
           </div>
           <div className="header-controls">
-            <span className="elapsed-time">
-              <Icon name="clock" size={15} /> 00:42:18
-            </span>
             <button type="button" className="header-control" onClick={() => setAlertOpen(true)}>
               <Icon name="alert" size={16} /> Alert
             </button>
@@ -437,7 +452,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </div>
             }
           >
-            <MapCanvas />
+            <MapCanvas siteId={incident.siteId} location={incident.location} />
           </Suspense>
           <div className="map-toolbar">
             <button

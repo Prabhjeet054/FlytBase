@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { getOperatorSession } from './api';
 import { IncidentWorkspace } from './components/IncidentWorkspace';
 import { ToastViewport } from './components/ToastViewport';
 import { JoinPage } from './pages/JoinPage';
@@ -12,9 +14,16 @@ import { useUiStore } from './stores/ui';
 const ReviewPage = lazy(() => import('./pages/ReviewPage'));
 
 function ReviewRoute() {
-  const operatorUnlocked = useUiStore((state) => state.operatorUnlocked);
+  const operatorSession = useQuery({
+    queryKey: ['ops', 'session'],
+    queryFn: getOperatorSession,
+    retry: false,
+  });
 
-  if (!operatorUnlocked) {
+  if (operatorSession.isPending) {
+    return <div className="route-loading">Checking operator access…</div>;
+  }
+  if (!operatorSession.isSuccess) {
     return <Navigate to="/ops" replace />;
   }
 
@@ -26,8 +35,7 @@ function ReviewRoute() {
 }
 
 function OperatorIncidentRoute() {
-  const operatorUnlocked = useUiStore((state) => state.operatorUnlocked);
-  return operatorUnlocked ? <IncidentWorkspace mode="operator" /> : <Navigate to="/ops" replace />;
+  return <IncidentWorkspace mode="operator" />;
 }
 
 function AppRoutes() {

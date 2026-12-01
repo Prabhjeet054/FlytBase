@@ -42,6 +42,7 @@ describe('GET /health', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ ok: true, service: 'server', db: 'ok' });
     expect(response.headers['access-control-allow-origin']).toBe(config.PUBLIC_BASE_URL);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
   });
 
   it('returns 503 when the database check fails and hides other origins', async () => {

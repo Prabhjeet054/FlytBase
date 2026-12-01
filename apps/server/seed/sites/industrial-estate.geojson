@@ -1,0 +1,99 @@
+{
+  "type": "FeatureCollection",
+  "id": "industrial-estate",
+  "properties": {
+    "name": "Eastbank Industrial Estate",
+    "center": { "lat": 37.39, "lng": -121.88 }
+  },
+  "bbox": [-121.882, 37.388, -121.878, 37.392],
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "label": "Estate boundary", "category": "boundary" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.8818, 37.3917],
+            [-121.8782, 37.3917],
+            [-121.8782, 37.3883],
+            [-121.8818, 37.3883],
+            [-121.8818, 37.3917]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Substation", "category": "substation" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.8809, 37.3909],
+            [-121.8801, 37.3909],
+            [-121.8801, 37.3902],
+            [-121.8809, 37.3902],
+            [-121.8809, 37.3909]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Warehouse E1", "category": "warehouse" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-121.8797, 37.3912],
+            [-121.8787, 37.3912],
+            [-121.8787, 37.3906],
+            [-121.8797, 37.3906],
+            [-121.8797, 37.3912]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "North access road", "category": "road" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-121.8818, 37.3914],
+          [-121.8782, 37.3914]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "South access road", "category": "road" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-121.8818, 37.3893],
+          [-121.8782, 37.3893]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Drainage channel", "category": "water" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-121.8816, 37.3885],
+          [-121.8805, 37.3888],
+          [-121.8794, 37.3885],
+          [-121.8784, 37.3888]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "label": "Flood gate", "category": "gate" },
+      "geometry": { "type": "Point", "coordinates": [-121.8817, 37.3886] }
+    }
+  ]
+}

@@ -23,6 +23,13 @@ export async function createIncidentAsOperator(
     .getByLabel('Operator passcode')
     .fill(process.env.E2E_OPERATOR_PASSCODE ?? 'e2e-operator-passcode');
   await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('heading', { name: 'Operator console' }).waitFor();
+  await page.getByRole('button', { name: 'Start incident' }).first().click();
+  await page.getByLabel('Incident title').fill('E2E operator incident');
+  await page
+    .locator('.incident-create-card')
+    .getByRole('button', { name: 'Start incident' })
+    .click();
   await page.waitForURL(/\/ops\/incidents\/[^/]+$/);
 
   const incidentId = new URL(page.url()).pathname.split('/').at(-1);
