@@ -1,3 +1,7 @@
 # Product requirements
 
-PASTE PRD HERE
+PRD details pending.
+
+## 6. Moments
+
+- 9898: Bot report

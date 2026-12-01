@@ -12,7 +12,8 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:e2e": "echo 'Playwright e2e will be added later. See e2e/README.md'"
+    "test:e2e": "pnpm --filter @lir/e2e test",
+    "e2e:report": "pnpm --filter @lir/e2e report"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

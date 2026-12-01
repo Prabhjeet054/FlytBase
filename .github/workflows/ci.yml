@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: live_incident
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d live_incident"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/live_incident
+      PUBLIC_BASE_URL: http://127.0.0.1:4173
+      OPERATOR_PASSCODE: e2e-operator-passcode
+      SIM_API_KEY: e2e-simulator-key
+      SESSION_SECRET: e2e-session-secret-for-ci-only
+      UPLOAD_DIR: data/e2e-uploads
+      E2E_EXTERNAL_POSTGRES: 'true'
+      E2E_OPERATOR_PASSCODE: e2e-operator-passcode
+      BASE_URL: http://127.0.0.1:4173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @lir/e2e exec playwright install --with-deps chromium webkit
+      - run: pnpm test:e2e
