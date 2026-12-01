@@ -22,12 +22,12 @@ import {
 import type { IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
-import { FreshnessBadge } from './FreshnessBadge';
+import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
 import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
-import { connectIncidentSocket } from '../realtime';
+import { RealtimeClient, useRealtimeStore, type ConnectionState } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 
@@ -123,16 +123,38 @@ const rosterEventTypes: IncidentEvent['type'][] = [
 const initialHandoverNote =
   'Current situation:\nOpen issues:\nPending requests:\n\nAuto-summary placeholder — add the incident summary when available.';
 
+const connectionFreshness: Record<ConnectionState, FreshnessState> = {
+  connected: 'live',
+  connecting: 'delayed',
+  reconnecting: 'delayed',
+  offline: 'disconnected',
+};
+
+const connectionLabels: Record<ConnectionState, string> = {
+  connected: 'Connected',
+  connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
+  offline: 'Offline',
+};
+
 function ConnectionBanner() {
+  const connectionState = useRealtimeStore((state) => state.connectionState);
+  const lastEventAt = useRealtimeStore((state) => state.lastEventAt);
+  const outboxCount = useRealtimeStore((state) => state.outbox.length);
+  const lastSyncLabel = lastEventAt
+    ? `last update ${new Date(lastEventAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+    : 'awaiting events';
+
   return (
     <div className="connection-banner" role="status">
       <span className="connection-banner-mark">
         <Icon name="wifi" size={14} />
       </span>
       <span>
-        <strong>Connection monitor</strong> · live network status will appear here
+        <strong>{connectionLabels[connectionState]}</strong> · {lastSyncLabel}
+        {outboxCount > 0 ? ` · ${outboxCount} queued` : ''}
       </span>
-      <FreshnessBadge state="live" />
+      <FreshnessBadge state={connectionFreshness[connectionState]} />
     </div>
   );
 }
@@ -245,12 +267,28 @@ function FeedPanel({
   );
 }
 
-function MessagesPanel() {
-  const addToast = useUiStore((state) => state.addToast);
+function MessagesPanel({ onSendMessage }: { onSendMessage: (body: string) => Promise<void> }) {
+  const [draftBody, setDraftBody] = useState('');
+  const incidentMessages = useRealtimeStore((state) => state.incidentState.messages);
+  const incidentParticipants = useRealtimeStore((state) => state.incidentState.participants);
+  const commandStatuses = useRealtimeStore((state) => state.commandStatuses);
+  const liveMessages = Object.values(incidentMessages).sort(
+    (left, right) => left.createdAt - right.createdAt,
+  );
+  const pendingOrSentCommands = Object.values(commandStatuses)
+    .filter(
+      (cmd) =>
+        cmd.type === 'message.send' &&
+        !liveMessages.some((message) => message.clientId === cmd.clientId),
+    )
+    .sort((left, right) => left.createdAt - right.createdAt);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    addToast('Message composer preview · incident messaging is not connected yet.', 'info');
+    const trimmed = draftBody.trim();
+    if (!trimmed) return;
+    setDraftBody('');
+    void onSendMessage(trimmed);
   }
 
   return (
@@ -263,26 +301,77 @@ function MessagesPanel() {
         <span className="message-online">● 6 online</span>
       </div>
       <div className="message-list">
-        {messages.map((message) => (
-          <article className="message-row" key={message.time}>
-            <span className={`avatar avatar-small avatar-${message.color}`}>
-              {message.initials}
-            </span>
-            <div className="message-body">
-              <div className="message-meta">
-                <strong>{message.name}</strong>
-                <time>{message.time}</time>
+        {liveMessages.length === 0 && pendingOrSentCommands.length === 0
+          ? messages.map((message) => (
+              <article className="message-row" key={message.time}>
+                <span className={`avatar avatar-small avatar-${message.color}`}>
+                  {message.initials}
+                </span>
+                <div className="message-body">
+                  <div className="message-meta">
+                    <strong>{message.name}</strong>
+                    <time>{message.time}</time>
+                  </div>
+                  <p>{message.text}</p>
+                </div>
+              </article>
+            ))
+          : null}
+        {liveMessages.map((message) => {
+          const sender = incidentParticipants[message.from];
+          const tracked = commandStatuses[message.clientId];
+          const senderName = sender?.displayName ?? 'Responder';
+          const senderInitials = senderName
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() ?? '')
+            .join('');
+          return (
+            <article className="message-row" key={message.id}>
+              <span className="avatar avatar-small avatar-teal">{senderInitials || 'R'}</span>
+              <div className="message-body">
+                <div className="message-meta">
+                  <strong>{senderName}</strong>
+                  <time>
+                    {new Date(message.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    {tracked ? ` · ${tracked.status === 'sending' ? 'Sending…' : 'Sent'}` : ''}
+                  </time>
+                </div>
+                <p>{message.body}</p>
               </div>
-              <p>{message.text}</p>
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
+        {pendingOrSentCommands.map((cmd) => {
+          const payload = cmd.payload as { body?: string };
+          return (
+            <article className="message-row" key={cmd.clientId}>
+              <span className="avatar avatar-small avatar-violet">ME</span>
+              <div className="message-body">
+                <div className="message-meta">
+                  <strong>You</strong>
+                  <time>{cmd.status === 'sending' ? 'Sending…' : 'Sent'}</time>
+                </div>
+                <p>{payload.body ?? ''}</p>
+              </div>
+            </article>
+          );
+        })}
       </div>
       <form className="message-composer" onSubmit={handleSubmit}>
         <label className="sr-only" htmlFor="quick-message">
           Write a message
         </label>
-        <input id="quick-message" placeholder="Message incident…" required />
+        <input
+          id="quick-message"
+          placeholder="Message incident…"
+          value={draftBody}
+          onChange={(event) => setDraftBody(event.target.value)}
+          required
+        />
         <button type="submit" className="send-button" aria-label="Send message">
           <Icon name="send" size={17} />
         </button>
@@ -300,6 +389,7 @@ function MobileContent({
   incidentId,
   incidentLocation,
   sessionToken,
+  onSendMessage,
 }: {
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -309,6 +399,7 @@ function MobileContent({
   incidentId: string;
   incidentLocation: { lat: number; lng: number };
   sessionToken: string | null;
+  onSendMessage: (body: string) => Promise<void>;
 }) {
   if (tab === 'People') {
     return (
@@ -322,7 +413,7 @@ function MobileContent({
     );
   }
   if (tab === 'Drones') return <DronesPanel drones={drones} />;
-  if (tab === 'Messages') return <MessagesPanel />;
+  if (tab === 'Messages') return <MessagesPanel onSendMessage={onSendMessage} />;
   return <FeedPanel handoverAnnouncement={handoverAnnouncement} />;
 }
 
@@ -428,6 +519,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [manualPlacementEnabled, setManualPlacementEnabled] = useState(false);
   const previousSheetLevel = useRef(sheetLevel);
   const joinMetricSent = useRef(false);
+  const realtimeClientRef = useRef<RealtimeClient | null>(null);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
 
@@ -480,13 +572,15 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
 
   useEffect(() => {
     if (!incidentId || !incidentSessionToken || (closedIncident && !isOperator)) return;
-    const socket = connectIncidentSocket(incidentSessionToken);
-    const sendHeartbeat = () => {
-      if (socket.connected) socket.emit('heartbeat');
-    };
-    const heartbeatTimer = window.setInterval(sendHeartbeat, 5_000);
-    socket.on('connect', sendHeartbeat);
-    socket.on('incident-event', (event: IncidentEvent) => {
+    const client = new RealtimeClient({
+      incidentId,
+      sessionToken: incidentSessionToken,
+    });
+    realtimeClientRef.current = client;
+    const heartbeatTimer = window.setInterval(() => {
+      client.emitHeartbeat();
+    }, 5_000);
+    const offEvent = client.onEvent((event: IncidentEvent) => {
       if (event.incidentId !== incidentId) return;
       if (event.type === 'incident.ended') {
         if (!isOperator) {
@@ -553,9 +647,14 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       }
       void queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
     });
+    void client.connect();
     return () => {
       window.clearInterval(heartbeatTimer);
-      socket.disconnect();
+      offEvent();
+      client.disconnect();
+      if (realtimeClientRef.current === client) {
+        realtimeClientRef.current = null;
+      }
     };
   }, [addToast, closedIncident, incidentId, incidentSessionToken, isOperator, mode, queryClient]);
 
@@ -750,6 +849,18 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       setCommandBusy(false);
     }
   }
+
+  const sendQuickMessage = useCallback(async (body: string) => {
+    const client = realtimeClientRef.current;
+    if (!client) return;
+    await client.sendCommand('message.send', {
+      audience: { type: 'all' },
+      priority: 'normal',
+      requiresAck: false,
+      body,
+      attachments: [],
+    });
+  }, []);
 
   if (closedIncident && !isOperator) {
     return <IncidentClosedScreen closed={closedIncident} />;
@@ -1069,7 +1180,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </section>
 
         <aside className="workspace-panel right-panel" aria-label="Incident messages and timeline">
-          <MessagesPanel />
+          <MessagesPanel onSendMessage={sendQuickMessage} />
           <PanelDivider />
           <FeedPanel handoverAnnouncement={handoverAnnouncement} />
           <button
@@ -1132,6 +1243,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 incidentId={incidentId}
                 incidentLocation={incident.location}
                 sessionToken={incidentSessionToken}
+                onSendMessage={sendQuickMessage}
               />
             </div>
           </section>

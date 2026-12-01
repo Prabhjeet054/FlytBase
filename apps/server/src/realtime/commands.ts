@@ -1,0 +1,323 @@
+import { randomUUID } from 'node:crypto';
+import {
+  socketCommandSchema,
+  type IncidentEventType,
+  type SocketCommand,
+  type SocketCommandReply,
+} from '@lir/shared';
+import type { PrismaClient } from '@prisma/client';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Socket } from 'socket.io';
+import { EventRejected } from '../events/errors.js';
+import type { EventStore } from '../events/eventStore.js';
+import type { IncidentProjectionManager } from './projections.js';
+
+export class DuplicateClientCommandError extends Error {
+  constructor(
+    readonly incidentId: string,
+    readonly seq: number,
+  ) {
+    super('Duplicate client command');
+    this.name = 'DuplicateClientCommandError';
+  }
+}
+
+class CommandRejectedError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'CommandRejectedError';
+  }
+}
+
+export interface SocketCommandDeps {
+  prisma: PrismaClient;
+  eventStore: EventStore;
+  projections: IncidentProjectionManager;
+  logger: FastifyBaseLogger;
+}
+
+export async function handleSocketCommand(
+  deps: SocketCommandDeps,
+  socket: Socket,
+  rawPayload: unknown,
+  ack?: (reply: SocketCommandReply) => void,
+): Promise<void> {
+  const incidentId = socket.data.incidentId;
+  const participantId = socket.data.participantId;
+  const role = socket.data.role;
+  const rawClientId =
+    typeof rawPayload === 'object' &&
+    rawPayload !== null &&
+    'clientId' in rawPayload &&
+    typeof rawPayload.clientId === 'string'
+      ? rawPayload.clientId
+      : '';
+
+  const replySuccess = (clientId: string, seq: number) => {
+    const response: SocketCommandReply = { ok: true, clientId, seq };
+    ack?.(response);
+    socket.emit('command.ack', { clientId, seq });
+  };
+
+  const replyError = (clientId: string, code: string, message: string) => {
+    const response: SocketCommandReply = { ok: false, clientId, code, message };
+    ack?.(response);
+    if (clientId) {
+      socket.emit('command.error', { clientId, code, message });
+    }
+  };
+
+  if (typeof incidentId !== 'string' || typeof participantId !== 'string') {
+    replyError(rawClientId, 'unauthorized', 'Incident session authentication required.');
+    return;
+  }
+
+  const parsed = socketCommandSchema.safeParse(rawPayload);
+  if (!parsed.success) {
+    replyError(rawClientId, 'invalid_payload', 'Invalid command payload.');
+    return;
+  }
+  const command = parsed.data;
+
+  try {
+    if (typeof deps.prisma.clientCommand?.findUnique === 'function') {
+      const existing = await deps.prisma.clientCommand.findUnique({
+        where: { clientId: command.clientId },
+      });
+      if (existing) {
+        if (existing.incidentId !== incidentId) {
+          replyError(command.clientId, 'forbidden', 'Command belongs to another incident.');
+          return;
+        }
+        replySuccess(command.clientId, existing.seq);
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const { eventType, payload } = await mapCommandToEvent(deps, {
+      command,
+      incidentId,
+      participantId,
+      role: typeof role === 'string' ? role : 'field',
+      now,
+    });
+
+    const appended = await deps.eventStore.appendAnd(
+      incidentId,
+      eventType,
+      { kind: 'participant', id: participantId },
+      command.occurredAt ?? now,
+      payload,
+      async (tx, event) => {
+        if (typeof tx.clientCommand?.findUnique === 'function') {
+          const dup = await tx.clientCommand.findUnique({
+            where: { clientId: command.clientId },
+          });
+          if (dup) {
+            throw new DuplicateClientCommandError(dup.incidentId, dup.seq);
+          }
+          await tx.clientCommand.create({
+            data: {
+              incidentId,
+              clientId: command.clientId,
+              seq: event.seq,
+              type: command.type,
+              createdAt: BigInt(event.recordedAt),
+            },
+          });
+        }
+      },
+    );
+
+    replySuccess(command.clientId, appended.seq);
+  } catch (error) {
+    if (error instanceof DuplicateClientCommandError) {
+      if (error.incidentId !== incidentId) {
+        replyError(command.clientId, 'forbidden', 'Command belongs to another incident.');
+        return;
+      }
+      replySuccess(command.clientId, error.seq);
+      return;
+    }
+    if (
+      isClientIdUniqueViolation(error) &&
+      typeof deps.prisma.clientCommand?.findUnique === 'function'
+    ) {
+      const existing = await deps.prisma.clientCommand.findUnique({
+        where: { clientId: command.clientId },
+      });
+      if (existing && existing.incidentId === incidentId) {
+        replySuccess(command.clientId, existing.seq);
+        return;
+      }
+    }
+    if (error instanceof CommandRejectedError || error instanceof EventRejected) {
+      replyError(command.clientId, error.code, error.message);
+      return;
+    }
+    deps.logger.error(
+      { err: error, incidentId, clientId: command.clientId },
+      'socket command failed',
+    );
+    replyError(command.clientId, 'internal_error', 'Could not process command.');
+  }
+}
+
+async function mapCommandToEvent(
+  deps: SocketCommandDeps,
+  input: {
+    command: SocketCommand;
+    incidentId: string;
+    participantId: string;
+    role: string;
+    now: number;
+  },
+): Promise<{ eventType: IncidentEventType; payload: unknown }> {
+  const { command, incidentId, participantId, role, now } = input;
+
+  switch (command.type) {
+    case 'message.send': {
+      return {
+        eventType: 'message.sent',
+        payload: {
+          ...command.payload,
+          id: command.payload.id ?? randomUUID(),
+          incidentId,
+          from: participantId,
+          clientId: command.clientId,
+          createdAt: command.occurredAt ?? now,
+        },
+      };
+    }
+
+    case 'annotation.submit': {
+      const projection = await deps.projections.getOrLoad(incidentId);
+      const supersedesId = command.payload.supersedesId;
+      const superseded = supersedesId ? projection.annotations[supersedesId] : undefined;
+      if (command.payload.category === 'no_go' || superseded?.category === 'no_go') {
+        if (role !== 'owner' && role !== 'commander') {
+          throw new CommandRejectedError(
+            'forbidden',
+            'Only owners and commanders may create or update no-go zones.',
+          );
+        }
+      }
+      if (supersedesId && !superseded) {
+        throw new CommandRejectedError('not_found', 'Superseded annotation was not found.');
+      }
+      const { id, ...rest } = command.payload;
+      return {
+        eventType: supersedesId ? 'annotation.updated' : 'annotation.created',
+        payload: {
+          ...rest,
+          id: id ?? randomUUID(),
+          incidentId,
+          version: superseded ? superseded.version + 1 : 1,
+          status: 'active',
+          createdBy: participantId,
+          createdAt: command.occurredAt ?? now,
+        },
+      };
+    }
+
+    case 'annotation.remove': {
+      const projection = await deps.projections.getOrLoad(incidentId);
+      const existing = projection.annotations[command.payload.annotationId];
+      if (!existing) {
+        throw new CommandRejectedError('not_found', 'Annotation not found.');
+      }
+      if (existing.category === 'no_go' && role !== 'owner' && role !== 'commander') {
+        throw new CommandRejectedError(
+          'forbidden',
+          'Only owners and commanders may remove no-go zones.',
+        );
+      }
+      return {
+        eventType: 'annotation.removed',
+        payload: {
+          annotationId: command.payload.annotationId,
+          removedAt: command.occurredAt ?? now,
+        },
+      };
+    }
+
+    case 'position.sample': {
+      return {
+        eventType: 'position.sampled',
+        payload: {
+          ...command.payload,
+          participantId,
+          receivedAt: now,
+        },
+      };
+    }
+
+    case 'receipt.update': {
+      return {
+        eventType: 'receipt.updated',
+        payload: {
+          ...command.payload,
+          participantId,
+        },
+      };
+    }
+
+    case 'drone_request.submit': {
+      return {
+        eventType: 'drone_request.created',
+        payload: {
+          id: command.payload.id ?? randomUUID(),
+          kind: command.payload.kind,
+          target: command.payload.target,
+          note: command.payload.note,
+          status: 'open',
+          requestedBy: participantId,
+          timestamps: {
+            createdAt: command.occurredAt ?? now,
+          },
+        },
+      };
+    }
+
+    case 'live_share.start': {
+      return {
+        eventType: 'live_share.started',
+        payload: {
+          shareId: command.payload.shareId ?? randomUUID(),
+          participantId,
+          ...(command.payload.url !== undefined ? { url: command.payload.url } : {}),
+        },
+      };
+    }
+
+    case 'live_share.stop': {
+      return {
+        eventType: 'live_share.stopped',
+        payload: {
+          shareId: command.payload.shareId,
+          stoppedAt: command.occurredAt ?? now,
+        },
+      };
+    }
+
+    case 'bookmark.add': {
+      return {
+        eventType: 'bookmark.added',
+        payload: {
+          bookmarkId: command.payload.bookmarkId ?? randomUUID(),
+          timelineAt: command.payload.timelineAt,
+          ...(command.payload.note !== undefined ? { note: command.payload.note } : {}),
+          createdBy: participantId,
+        },
+      };
+    }
+  }
+}
+
+function isClientIdUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+}

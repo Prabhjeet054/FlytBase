@@ -161,14 +161,27 @@ export type { DeviceKind, LatLng, TimestampMs, Uuid } from './schemas/primitives
 export { receiptSchema } from './schemas/receipt.js';
 export type { Receipt } from './schemas/receipt.js';
 export {
+  annotationRemoveCommandPayloadSchema,
+  annotationSubmitCommandPayloadSchema,
   annotationSubmitPayloadSchema,
+  bookmarkAddCommandPayloadSchema,
   bookmarkAddPayloadSchema,
   clientSocketEvents,
+  commandAckPayloadSchema,
+  commandErrorPayloadSchema,
+  droneRequestCommandPayloadSchema,
   droneRequestSubmitPayloadSchema,
+  eventsBatchPayloadSchema,
+  eventsFetchPayloadSchema,
   handoverSubmitPayloadSchema,
+  helloPayloadSchema,
+  liveShareStartCommandPayloadSchema,
   liveShareStartPayloadSchema,
+  liveShareStopCommandPayloadSchema,
   liveShareStopPayloadSchema,
+  messageSendCommandPayloadSchema,
   messageSendPayloadSchema,
+  positionSampleCommandPayloadSchema,
   positionSamplePayloadSchema,
   receiptUpdatePayloadSchema,
   serverSocketEvents,
@@ -176,8 +189,22 @@ export {
   sessionJoinPayloadSchema,
   sessionLeavePayloadSchema,
   sessionReadyPayloadSchema,
+  socketCommandSchema,
 } from './schemas/socket.js';
-export type { ClientToServer, ServerToClient } from './schemas/socket.js';
+export type {
+  ClientToServer,
+  CommandAckPayload,
+  CommandErrorPayload,
+  EventsBatchPayload,
+  EventsFetchPayload,
+  HelloPayload,
+  ServerToClient,
+  SnapshotPayload,
+  SocketCommand,
+  SocketCommandOf,
+  SocketCommandReply,
+  SocketCommandType,
+} from './schemas/socket.js';
 export {
   telemetrySchema,
   telemetrySeveritySchema,

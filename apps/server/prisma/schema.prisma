@@ -34,6 +34,8 @@ model Incident {
   bookmarks       Bookmark[]
   events          Event[]
   positionSamples PositionSample[]
+  snapshots       IncidentSnapshot[]
+  clientCommands  ClientCommand[]
 }
 
 model IncidentTeam {
@@ -324,4 +326,31 @@ model PositionSample {
   incident Incident @relation(fields: [incidentId], references: [id])
 
   @@index([incidentId, subjectKind, subjectId, receivedAt])
+}
+
+/// Periodic projection snapshot every 500 events for fast server restarts.
+model IncidentSnapshot {
+  incidentId String @db.Uuid
+  seq        Int
+  state      Json   @db.JsonB
+  createdAt  BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@id([incidentId, seq])
+  @@index([incidentId, seq])
+}
+
+/// Deduplication log for client-originated commands keyed by clientId.
+model ClientCommand {
+  id         String @id @default(uuid()) @db.Uuid
+  incidentId String @db.Uuid
+  clientId   String @unique @db.Uuid
+  seq        Int
+  type       String
+  createdAt  BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
 }

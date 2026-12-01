@@ -8,6 +8,8 @@ import { registerApiRoutes } from './apiRoutes.js';
 import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
 import type { EventStore } from './events/eventStore.js';
+import { handleSocketCommand } from './realtime/commands.js';
+import { IncidentProjectionManager } from './realtime/projections.js';
 
 export type AppOptions = {
   config: Config;
@@ -24,6 +26,7 @@ declare module 'fastify' {
 export type BuiltApp = {
   app: FastifyInstance;
   io: Server;
+  projections: IncidentProjectionManager;
 };
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
@@ -50,6 +53,8 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   const { config, prisma, eventStore } = options;
   app.decorate('eventStore', eventStore);
   app.decorateRequest('incidentSession', null);
+  const projections = new IncidentProjectionManager(prisma, eventStore, app.log);
+  await projections.hydrateActiveIncidents();
 
   await app.register(cors, {
     credentials: true,
@@ -127,6 +132,27 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     }
 
     void socket.join(`incident:${incidentId}`);
+
+    socket.on('hello', (payload: unknown) => {
+      void projections.handleHello(socket, payload).catch((error: unknown) => {
+        app.log.error({ err: error, incidentId }, 'socket hello failed');
+      });
+    });
+
+    socket.on('events.fetch', (payload: unknown) => {
+      void projections.handleFetchRange(socket, payload).catch((error: unknown) => {
+        app.log.error({ err: error, incidentId }, 'socket events.fetch failed');
+      });
+    });
+
+    socket.on('command', (payload: unknown, ack?: unknown) => {
+      void handleSocketCommand(
+        { prisma, eventStore, projections, logger: app.log },
+        socket,
+        payload,
+        typeof ack === 'function' ? (ack as (reply: unknown) => void) : undefined,
+      );
+    });
 
     const connectedSockets = participantSockets.get(participantId) ?? new Set<string>();
     const alreadyConnected = connectedSockets.size > 0;
@@ -280,6 +306,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   }
 
   const publishIncidentEvent = (event: IncidentEvent) => {
+    projections.applyAppendedEvent(event);
     if (event.type === 'ownership.transferred') {
       for (const socket of io.sockets.sockets.values()) {
         if (socket.data.incidentId !== event.incidentId) continue;
@@ -320,10 +347,11 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
     eventStore.emitter.off('appended', publishIncidentEvent);
+    await projections.flushSnapshots();
     await io.close();
   });
 
-  return { app, io };
+  return { app, io, projections };
 }
 
 function heartbeatBatteryPercent(payload: unknown): number | undefined {

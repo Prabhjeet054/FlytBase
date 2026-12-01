@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { annotationSubmitPayloadSchema } from './annotation.js';
-import type { IncidentEvent } from './incident-event.js';
+import { droneRequestKindSchema, droneRequestTargetSchema } from './drone-request.js';
+import { incidentEventSchema, type IncidentEvent } from './incident-event.js';
 import { messageSchema } from './message.js';
 import { positionSchema } from './position.js';
 import { deviceKindSchema, timestampMsSchema, uuidSchema } from './primitives.js';
-import { droneRequestKindSchema, droneRequestTargetSchema } from './drone-request.js';
+import type { IncidentState } from '../state/types.js';
 
 export const clientSocketEvents = {
   sessionJoin: 'session.join',
@@ -113,3 +114,117 @@ export type ServerToClient = {
   [serverSocketEvents.sessionReady]: z.infer<typeof sessionReadyPayloadSchema>;
   [serverSocketEvents.sessionError]: z.infer<typeof sessionErrorPayloadSchema>;
 };
+
+export const helloPayloadSchema = z.object({
+  lastSeq: z.number().int().nonnegative().optional(),
+});
+
+export const eventsFetchPayloadSchema = z.object({
+  fromSeq: z.number().int().positive(),
+  toSeq: z.number().int().positive().optional(),
+});
+
+export const eventsBatchPayloadSchema = z.object({
+  events: z.array(incidentEventSchema),
+  hasMore: z.boolean().optional(),
+});
+
+export const commandAckPayloadSchema = z.object({
+  clientId: uuidSchema,
+  seq: z.number().int().positive(),
+});
+
+export const commandErrorPayloadSchema = z.object({
+  clientId: uuidSchema,
+  code: z.string().min(1),
+  message: z.string().min(1),
+});
+
+export const messageSendCommandPayloadSchema = messageSchema
+  .omit({
+    id: true,
+    incidentId: true,
+    from: true,
+    clientId: true,
+    createdAt: true,
+  })
+  .extend({
+    id: uuidSchema.optional(),
+  });
+
+export const annotationSubmitCommandPayloadSchema = z
+  .object({
+    id: uuidSchema.optional(),
+  })
+  .and(annotationSubmitPayloadSchema);
+
+export const annotationRemoveCommandPayloadSchema = z.object({
+  annotationId: uuidSchema,
+});
+
+export const positionSampleCommandPayloadSchema = positionSchema.options[0].omit({
+  participantId: true,
+  receivedAt: true,
+});
+
+export const droneRequestCommandPayloadSchema = z.object({
+  id: uuidSchema.optional(),
+  kind: droneRequestKindSchema,
+  target: droneRequestTargetSchema,
+  note: z.string(),
+});
+
+export const liveShareStartCommandPayloadSchema = z.object({
+  shareId: uuidSchema.optional(),
+  url: z.string().min(1).optional(),
+});
+
+export const liveShareStopCommandPayloadSchema = z.object({
+  shareId: uuidSchema,
+});
+
+export const bookmarkAddCommandPayloadSchema = z.object({
+  bookmarkId: uuidSchema.optional(),
+  timelineAt: timestampMsSchema,
+  note: z.string().optional(),
+});
+
+function commandEnvelope<const TType extends string, TPayload extends z.ZodType>(
+  type: TType,
+  payload: TPayload,
+) {
+  return z.object({
+    clientId: uuidSchema,
+    type: z.literal(type),
+    occurredAt: timestampMsSchema.optional(),
+    payload,
+  });
+}
+
+export const socketCommandSchema = z.discriminatedUnion('type', [
+  commandEnvelope('message.send', messageSendCommandPayloadSchema),
+  commandEnvelope('annotation.submit', annotationSubmitCommandPayloadSchema),
+  commandEnvelope('annotation.remove', annotationRemoveCommandPayloadSchema),
+  commandEnvelope('position.sample', positionSampleCommandPayloadSchema),
+  commandEnvelope('receipt.update', receiptUpdatePayloadSchema),
+  commandEnvelope('drone_request.submit', droneRequestCommandPayloadSchema),
+  commandEnvelope('live_share.start', liveShareStartCommandPayloadSchema),
+  commandEnvelope('live_share.stop', liveShareStopCommandPayloadSchema),
+  commandEnvelope('bookmark.add', bookmarkAddCommandPayloadSchema),
+]);
+
+export type HelloPayload = z.infer<typeof helloPayloadSchema>;
+export type EventsFetchPayload = z.infer<typeof eventsFetchPayloadSchema>;
+export type EventsBatchPayload = z.infer<typeof eventsBatchPayloadSchema>;
+export type CommandAckPayload = z.infer<typeof commandAckPayloadSchema>;
+export type CommandErrorPayload = z.infer<typeof commandErrorPayloadSchema>;
+export type SocketCommand = z.infer<typeof socketCommandSchema>;
+export type SocketCommandType = SocketCommand['type'];
+export type SocketCommandOf<TType extends SocketCommandType> = Extract<
+  SocketCommand,
+  { type: TType }
+>;
+export type SocketCommandReply =
+  | { ok: true; clientId: string; seq: number }
+  | { ok: false; clientId: string; code: string; message: string };
+export type SnapshotPayload = { state: IncidentState; lastSeq: number };
