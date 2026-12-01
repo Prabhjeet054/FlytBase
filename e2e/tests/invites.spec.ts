@@ -21,10 +21,13 @@ test('owner invite link and radio code join only the created incident', async ({
     expect(clipboardUrl).toBe(inviteUrl);
   }
 
+  await page.evaluate(() => window.localStorage.clear());
   const linkPage = await page.context().newPage();
   await linkPage.goto(inviteUrl);
-  await linkPage.getByLabel('Your name or callsign').fill('Fire crew');
-  await linkPage.getByLabel('Organization (optional)').fill('Fire department');
+  await linkPage.getByLabel('Your name').fill('Fire crew');
+  await linkPage.getByRole('button', { name: 'Fire', exact: true }).click();
+  await linkPage.getByRole('button', { name: 'Remote (command post / HQ)' }).click();
+  await linkPage.getByLabel('Team / Crew (optional)').fill('Engine 2');
   await linkPage.getByRole('button', { name: 'Join incident' }).click();
   await expect(linkPage).toHaveURL(new RegExp(`/i/${incidentId}$`));
   await expect(linkPage.locator('.incident-status-pill')).toHaveText(/ACTIVE/);
@@ -34,7 +37,7 @@ test('owner invite link and radio code join only the created incident', async ({
   const codePage = await page.context().newPage();
   await codePage.goto(new URL('/code', page.url()).toString());
   await codePage.getByLabel('6-character join code').fill(code);
-  await codePage.getByLabel('Your name or callsign').fill('Utility crew');
+  await codePage.getByLabel('Your name').fill('Utility crew');
   await codePage.getByRole('button', { name: 'Join incident' }).click();
   await expect(codePage).toHaveURL(new RegExp(`/i/${incidentId}$`));
   await expect(codePage.locator('.incident-status-pill')).toHaveText(/ACTIVE/);

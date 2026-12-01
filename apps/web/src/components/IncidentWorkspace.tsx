@@ -1,11 +1,15 @@
-import { lazy, Suspense, useRef, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import {
   ApiError,
   getIncidentSessionToken,
+  getIncidentState,
   getOperatorIncident,
   getParticipantIncident,
+  recordParticipantJoinTime,
+  reportParticipantPosition,
+  type IncidentStateParticipant,
 } from '../api';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { FreshnessBadge } from './FreshnessBadge';
@@ -114,6 +118,21 @@ const tabs: { name: WorkspaceTab; icon: IconName }[] = [
   { name: 'Messages', icon: 'message' },
 ];
 
+const coachSteps = [
+  {
+    title: 'Where you are',
+    detail: 'Your map shows the shared incident site and responder locations.',
+  },
+  {
+    title: 'How to share',
+    detail: 'Use Share to send a message, photo, voice note, or place marker.',
+  },
+  {
+    title: 'Read freshness',
+    detail: 'Badges show whether updates are live, delayed, stale, or unavailable.',
+  },
+];
+
 function ConnectionBanner() {
   return (
     <div className="connection-banner" role="status">
@@ -154,20 +173,34 @@ function FullScreenAlert({ onClose }: { onClose: () => void }) {
   );
 }
 
-function PeoplePanel() {
+function PeoplePanel({ participants }: { participants?: IncidentStateParticipant[] }) {
+  const peopleRows =
+    participants?.map((participant, index) => ({
+      initials: participant.displayName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? '')
+        .join(''),
+      name: participant.displayName,
+      role: `${participant.team ? `${participant.team} · ` : ''}${participant.organization} · ${participant.role}`,
+      state: participant.position ? ('live' as const) : ('unavailable' as const),
+      color: ['violet', 'teal', 'orange', 'blue'][index % 4],
+      joinMs: participant.joinMs,
+      positionSource: participant.position?.source,
+    })) ?? people;
   return (
     <section className="panel-section people-panel">
       <div className="panel-section-heading">
         <div>
           <h2>People</h2>
-          <span className="panel-subtitle">4 of 6 responders</span>
+          <span className="panel-subtitle">{peopleRows.length} responders</span>
         </div>
         <button className="icon-button" aria-label="Search people" type="button">
           <Icon name="search" size={17} />
         </button>
       </div>
       <div className="people-list">
-        {people.map((person) => (
+        {peopleRows.map((person) => (
           <div className="person-row" key={person.name}>
             <span className={`avatar avatar-${person.color}`}>
               {person.initials}
@@ -175,7 +208,15 @@ function PeoplePanel() {
             </span>
             <span className="person-copy">
               <strong>{person.name}</strong>
-              <small>{person.role}</small>
+              <small>
+                {person.role}
+                {'joinMs' in person && person.joinMs !== null
+                  ? ` · Map in ${(person.joinMs / 1000).toFixed(1)}s`
+                  : ''}
+                {'positionSource' in person && person.positionSource === 'manual'
+                  ? ' · Manual position'
+                  : ''}
+              </small>
             </span>
             <FreshnessBadge state={person.state} />
           </div>
@@ -295,8 +336,14 @@ function MessagesPanel() {
   );
 }
 
-function MobileContent({ tab }: { tab: WorkspaceTab }) {
-  if (tab === 'People') return <PeoplePanel />;
+function MobileContent({
+  tab,
+  participants,
+}: {
+  tab: WorkspaceTab;
+  participants?: IncidentStateParticipant[];
+}) {
+  if (tab === 'People') return <PeoplePanel participants={participants} />;
   if (tab === 'Drones') return <DronesPanel />;
   if (tab === 'Messages') return <MessagesPanel />;
   return <FeedPanel />;
@@ -337,6 +384,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const layoutMode = useLayoutMode();
   const params = useParams();
   const incidentId = params.incidentId ?? params.id ?? '';
+  const isOperator = mode === 'operator';
+  const incidentSessionToken = getIncidentSessionToken(incidentId);
   const incidentQuery = useQuery({
     queryKey: ['incident', mode, incidentId],
     queryFn: () =>
@@ -344,14 +393,131 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     enabled: incidentId.length > 0,
     retry: false,
   });
+  const stateQuery = useQuery({
+    queryKey: ['incident-state', incidentId],
+    queryFn: () => getIncidentState(incidentId, incidentSessionToken!),
+    enabled: Boolean(incidentId && incidentSessionToken),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+  const [mapVisible, setMapVisible] = useState(false);
+  const [coachStep, setCoachStep] = useState<number | null>(null);
+  const [locationPromptVisible, setLocationPromptVisible] = useState(false);
+  const [manualPlacementEnabled, setManualPlacementEnabled] = useState(false);
   const previousSheetLevel = useRef(sheetLevel);
+  const joinMetricSent = useRef(false);
   const addToast = useUiStore((state) => state.addToast);
-  const isOperator = mode === 'operator';
+  const markMapVisible = useCallback(() => setMapVisible(true), []);
+
+  const finishCoach = useCallback(() => {
+    window.localStorage.setItem('first-map-coach-complete', '1');
+    setCoachStep(null);
+  }, []);
+
+  const nextCoachStep = useCallback(() => {
+    if (coachStep === null || coachStep >= 2) {
+      finishCoach();
+      return;
+    }
+    setCoachStep(coachStep + 1);
+  }, [coachStep, finishCoach]);
+
+  useEffect(() => {
+    if (!mapVisible || isOperator || coachStep !== null) return;
+    if (window.localStorage.getItem('first-map-coach-complete') !== '1') {
+      setCoachStep(0);
+      return;
+    }
+    if (!window.localStorage.getItem(`location-choice:${incidentId}`)) {
+      setLocationPromptVisible(true);
+    }
+  }, [mapVisible, isOperator, coachStep, incidentId]);
+
+  useEffect(() => {
+    if (coachStep === null) return;
+    const timer = window.setTimeout(nextCoachStep, 10_000 / 3);
+    return () => window.clearTimeout(timer);
+  }, [coachStep, nextCoachStep]);
+
+  useEffect(() => {
+    if (!mapVisible || isOperator || joinMetricSent.current) return;
+    const startedAt = window.sessionStorage.getItem(`incident-join-start:${incidentId}`);
+    const sessionToken = getIncidentSessionToken(incidentId);
+    if (!startedAt || !sessionToken) return;
+    joinMetricSent.current = true;
+    const joinMs = Math.max(0, Math.round(performance.now() - Number(startedAt)));
+    void recordParticipantJoinTime(incidentId, sessionToken, joinMs)
+      .then(async () => {
+        window.sessionStorage.removeItem(`incident-join-start:${incidentId}`);
+        await queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
+      })
+      .catch((error: unknown) => {
+        joinMetricSent.current = false;
+        addToast(
+          error instanceof Error
+            ? `Join timing was not saved: ${error.message}`
+            : 'Join timing was not saved.',
+          'warning',
+        );
+      });
+  }, [mapVisible, isOperator, incidentId, queryClient, addToast]);
+
+  function dismissLocationPrompt(choice: 'shared' | 'later' | 'denied') {
+    window.localStorage.setItem(`location-choice:${incidentId}`, choice);
+    setLocationPromptVisible(false);
+  }
+
+  function savePosition(
+    position: { lat: number; lng: number; accuracyM?: number },
+    source: 'gps' | 'manual',
+  ) {
+    if (!incidentSessionToken) return;
+    void reportParticipantPosition(incidentId, incidentSessionToken, { ...position, source })
+      .then(async () => {
+        await queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
+        addToast(source === 'manual' ? 'Manual position shared.' : 'Location shared.', 'success');
+      })
+      .catch((error: unknown) => {
+        addToast(
+          error instanceof Error
+            ? `Could not share location: ${error.message}`
+            : 'Could not share location.',
+          'warning',
+        );
+      });
+  }
+
+  function requestLocation() {
+    if (!navigator.geolocation) {
+      dismissLocationPrompt('denied');
+      addToast('Location is unavailable in this browser. You can place yourself manually.', 'info');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        dismissLocationPrompt('shared');
+        savePosition(
+          {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracyM: position.coords.accuracy,
+          },
+          'gps',
+        );
+      },
+      () => {
+        dismissLocationPrompt('denied');
+        addToast('Location permission was not granted. You can place yourself manually.', 'info');
+      },
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 30_000 },
+    );
+  }
 
   if (incidentQuery.isPending) {
     return (
@@ -372,7 +538,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }
 
   const { incident, serverTime } = incidentQuery.data;
-  const incidentSessionToken = getIncidentSessionToken(incidentId);
   const inviteSessionToken = isOperator ? incidentSessionToken : null;
 
   function handleShareAction(action: string) {
@@ -455,7 +620,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
 
       <div className="workspace-body">
         <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
-          <PeoplePanel />
+          <PeoplePanel participants={stateQuery.data?.participants} />
           <PanelDivider />
           <DronesPanel />
           <div className="left-panel-bottom">
@@ -484,8 +649,70 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               incidentId={incident.id}
               sessionToken={incidentSessionToken}
               location={incident.location}
+              onMapVisible={markMapVisible}
+              participantPositions={stateQuery.data?.participants.flatMap((participant) =>
+                participant.position
+                  ? [
+                      {
+                        id: participant.id,
+                        displayName: participant.displayName,
+                        ...participant.position,
+                      },
+                    ]
+                  : [],
+              )}
+              manualPlacementEnabled={manualPlacementEnabled}
+              onManualPosition={(position) => {
+                savePosition(position, 'manual');
+                setManualPlacementEnabled(false);
+              }}
             />
           </Suspense>
+          {!isOperator && mapVisible && coachStep !== null && (
+            <section className="map-coach-card" role="dialog" aria-label="Quick map guide">
+              <p className="eyebrow">QUICK GUIDE · {coachStep + 1} OF 3</p>
+              <h2>{coachSteps[coachStep].title}</h2>
+              <p>{coachSteps[coachStep].detail}</p>
+              <div className="map-coach-actions">
+                <button type="button" className="text-button" onClick={finishCoach}>
+                  Skip
+                </button>
+                <button type="button" className="button button-primary" onClick={nextCoachStep}>
+                  {coachStep === 2 ? 'Done' : 'Next'}
+                </button>
+              </div>
+            </section>
+          )}
+          {!isOperator && mapVisible && coachStep === null && locationPromptVisible && (
+            <section className="map-location-prompt" aria-label="Location sharing">
+              <p>Share your location so the team and drone pilot know where you are.</p>
+              <div>
+                <button type="button" className="button button-primary" onClick={requestLocation}>
+                  Share location
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => dismissLocationPrompt('later')}
+                >
+                  Not now
+                </button>
+              </div>
+            </section>
+          )}
+          {!isOperator && mapVisible && (
+            <div className="manual-location-control">
+              <button
+                type="button"
+                className={`button ${manualPlacementEnabled ? 'button-primary' : 'button-secondary'}`}
+                aria-pressed={manualPlacementEnabled}
+                onClick={() => setManualPlacementEnabled((enabled) => !enabled)}
+              >
+                <Icon name="mapPin" size={17} /> I am here
+              </button>
+              {manualPlacementEnabled && <span>Long-press the map to place your marker.</span>}
+            </div>
+          )}
           <div className="map-toolbar">
             <button
               className="map-tool-button"
@@ -576,7 +803,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </button>
             </div>
             <div className="sheet-content">
-              <MobileContent tab={activeTab} />
+              <MobileContent tab={activeTab} participants={stateQuery.data?.participants} />
             </div>
           </section>
           <div className="share-fab-wrap">

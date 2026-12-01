@@ -7,6 +7,7 @@ const positionBaseSchema = {
   accuracyM: z.number().nonnegative().optional(),
   headingDeg: z.number().min(0).max(360).optional(),
   speedMps: z.number().nonnegative().optional(),
+  source: z.enum(['gps', 'manual']).optional(),
   capturedAt: timestampMsSchema,
   receivedAt: timestampMsSchema,
 };

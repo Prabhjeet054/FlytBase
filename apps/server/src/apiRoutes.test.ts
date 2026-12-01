@@ -157,7 +157,7 @@ describe('operator and site API', () => {
         method: 'POST',
         url: '/api/join',
         remoteAddress: '192.0.2.45',
-        payload: { code: 'AAAAAA', displayName: 'Unknown' },
+        payload: { code: 'AAAAAA', displayName: 'Unknown', role: 'field' },
       });
       expect(response.statusCode).toBe(404);
     }
@@ -166,7 +166,7 @@ describe('operator and site API', () => {
       method: 'POST',
       url: '/api/join',
       remoteAddress: '192.0.2.45',
-      payload: { code: 'AAAAAA', displayName: 'Unknown' },
+      payload: { code: 'AAAAAA', displayName: 'Unknown', role: 'field' },
     });
     expect(lockedOut.statusCode).toBe(429);
   });

@@ -1,0 +1,16 @@
+{
+  "generatedAt": "2026-12-01T14:37:53.756Z",
+  "project": "pixel-7",
+  "measurements": [
+    {
+      "profile": "slow3g",
+      "durationMs": 5188,
+      "limitMs": 10000
+    },
+    {
+      "profile": "good",
+      "durationMs": 588,
+      "limitMs": 3000
+    }
+  ]
+}

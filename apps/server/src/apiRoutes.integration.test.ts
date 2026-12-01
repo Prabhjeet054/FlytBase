@@ -177,19 +177,54 @@ describe('operator API against Postgres', () => {
     expect(listedInvites.json().invites[0]).not.toHaveProperty('tokenHash');
     expect(listedInvites.json().invites[0]).not.toHaveProperty('codeHash');
 
+    const preview = await app.inject({
+      method: 'POST',
+      url: '/api/join/preview',
+      payload: { token },
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({
+      incident: { id: incident.id, title: expect.stringContaining('Invite integration') },
+      inviterOrganization: 'Cockpit',
+    });
+
     const joined = await app.inject({
       method: 'POST',
       url: '/api/join',
-      payload: { code: createdInvite.code, displayName: 'Radio Medic' },
+      payload: {
+        code: createdInvite.code,
+        displayName: 'Radio Medic',
+        organization: 'Paramedics',
+        role: 'field',
+        team: 'Medic 2',
+        deviceKind: 'phone',
+      },
     });
     expect(joined.statusCode).toBe(201);
     const joinedBody = joined.json<{
       incident: { id: string; siteId?: string };
-      participant: { role: string };
+      participant: {
+        id: string;
+        displayName: string;
+        organization: string;
+        role: string;
+        team?: string;
+      };
       sessionToken: string;
     }>();
+    expect(joined.headers['set-cookie']).toHaveLength(2);
+    expect(joined.headers['set-cookie']).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(`Path=/i/${incident.id}`),
+        expect.stringContaining(`Path=/api/incidents/${incident.id}`),
+      ]),
+    );
     expect(joinedBody.incident).toMatchObject({ id: incident.id, siteId: 'chemical-site' });
-    expect(joinedBody.participant.role).toBe('field');
+    expect(joinedBody.participant).toMatchObject({
+      role: 'field',
+      organization: 'Paramedics',
+      team: 'Medic 2',
+    });
     expect(joinedBody).not.toHaveProperty('incidents');
     expect(joinedBody).not.toHaveProperty('sites');
     expect(joinedBody).not.toHaveProperty('drones');
@@ -227,6 +262,56 @@ describe('operator API against Postgres', () => {
     });
     expect(otherState.statusCode).toBe(403);
 
+    const rejoined = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+      payload: {
+        code: createdInvite.code,
+        displayName: 'Changed name',
+        role: 'remote',
+      },
+    });
+    expect(rejoined.statusCode).toBe(200);
+    expect(rejoined.json()).toMatchObject({
+      rejoined: true,
+      participant: { id: joinedBody.participant.id, displayName: 'Radio Medic' },
+    });
+    const participantCount = await prisma!.participant.count({
+      where: { incidentId: incident.id, displayName: 'Radio Medic' },
+    });
+    expect(participantCount).toBe(1);
+
+    const joinMetric = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/join-metric`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+      payload: { joinMs: 1250 },
+    });
+    expect(joinMetric.statusCode).toBe(200);
+
+    const manualPosition = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/positions`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+      payload: { lat: 37.41, lng: -121.91, source: 'manual' },
+    });
+    expect(manualPosition.statusCode).toBe(200);
+    const currentState = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/state`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(currentState.json().participants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: joinedBody.participant.id,
+          joinMs: 1250,
+          position: { lat: 37.41, lng: -121.91, source: 'manual' },
+        }),
+      ]),
+    );
+
     const otherSite = await app.inject({
       method: 'GET',
       url: `/api/incidents/${incident.id}/sites/park`,
@@ -246,7 +331,7 @@ describe('operator API against Postgres', () => {
     const exhaustedInvite = await app.inject({
       method: 'POST',
       url: '/api/join',
-      payload: { token, displayName: 'Second responder' },
+      payload: { token, displayName: 'Second responder', role: 'field' },
     });
     expect(exhaustedInvite.statusCode).toBe(410);
 
@@ -265,6 +350,8 @@ describe('operator API against Postgres', () => {
       'participant.joined',
       'invite.created',
       'participant.joined',
+      'participant.updated',
+      'position.sampled',
       'invite.revoked',
     ]);
 
@@ -288,7 +375,7 @@ describe('operator API against Postgres', () => {
     const revokedJoin = await app.inject({
       method: 'POST',
       url: '/api/join',
-      payload: { token: revokedToken, displayName: 'Revoked responder' },
+      payload: { token: revokedToken, displayName: 'Revoked responder', role: 'field' },
     });
     expect(revokedJoin.statusCode).toBe(410);
 
@@ -310,7 +397,7 @@ describe('operator API against Postgres', () => {
     const expiredJoin = await app.inject({
       method: 'POST',
       url: '/api/join',
-      payload: { token: expiredToken, displayName: 'Expired responder' },
+      payload: { token: expiredToken, displayName: 'Expired responder', role: 'field' },
     });
     expect(expiredJoin.statusCode).toBe(410);
 
@@ -325,7 +412,7 @@ describe('operator API against Postgres', () => {
           method: 'POST',
           url: '/api/join',
           remoteAddress: rateLimitIp,
-          payload: { code: 'AAAAAA', displayName: 'Unknown' },
+          payload: { code: 'AAAAAA', displayName: 'Unknown', role: 'field' },
         });
         expect(invalidCode.statusCode).toBe(404);
       }
@@ -333,7 +420,7 @@ describe('operator API against Postgres', () => {
         method: 'POST',
         url: '/api/join',
         remoteAddress: rateLimitIp,
-        payload: { code: 'AAAAAA', displayName: 'Unknown' },
+        payload: { code: 'AAAAAA', displayName: 'Unknown', role: 'field' },
       });
       expect(lockedOut.statusCode).toBe(429);
       expect(lockedOut.headers['retry-after']).toBeTruthy();

@@ -59,6 +59,7 @@ export const participantUpdatedPayloadSchema = z.object({
   role: participantRoleSchema.optional(),
   team: z.string().min(1).nullable().optional(),
   deviceKind: deviceKindSchema.optional(),
+  joinMs: z.number().int().nonnegative().optional(),
 });
 
 export const droneRemovedPayloadSchema = z.object({

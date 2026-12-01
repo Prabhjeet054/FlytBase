@@ -1,34 +1,97 @@
-import { useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { joinIncident, storeIncidentSessionToken } from '../api';
-import { Icon } from '../components/Icon';
+import {
+  getIncidentSessionToken,
+  getLastIncidentSessionToken,
+  joinIncident,
+  previewIncidentJoin,
+  storeParticipantSessionToken,
+} from '../api';
+import { Icon, type IconName } from '../components/Icon';
 import { ThemeToggle } from '../components/ThemeToggle';
+
+const organizations = ['Fire', 'Police', 'Paramedics', 'Utility', 'Site staff', 'Management'];
+const typeIcons: Record<string, IconName> = {
+  fire: 'alert',
+  search: 'target',
+  security: 'shield',
+  structural: 'layers',
+  flood: 'activity',
+  other: 'radio',
+};
+
+function savedValue(key: string) {
+  return window.localStorage.getItem(key) ?? '';
+}
 
 export function JoinPage() {
   const { token } = useParams();
-  const [name, setName] = useState('');
-  const [organization, setOrganization] = useState('');
+  const [name, setName] = useState(() => savedValue('join-name'));
+  const [organization, setOrganization] = useState(() => savedValue('join-organization'));
+  const [selectedOrganization, setSelectedOrganization] = useState(() => {
+    const savedOrganization = savedValue('join-organization');
+    return organizations.includes(savedOrganization) ? savedOrganization : 'Other';
+  });
+  const [team, setTeam] = useState('');
+  const [role, setRole] = useState<'field' | 'remote'>('field');
   const [code, setCode] = useState('');
   const navigate = useNavigate();
   const codeEntry = !token;
+  const navigationStartedAt = useRef(performance.now());
+  const previewInput = token ? { token } : code.length === 6 ? { code } : undefined;
+  const previewQuery = useQuery({
+    queryKey: ['join-preview', token ?? code],
+    queryFn: () => previewIncidentJoin(previewInput!, getLastIncidentSessionToken()),
+    enabled: Boolean(previewInput),
+    retry: false,
+  });
   const joinMutation = useMutation({
-    mutationFn: joinIncident,
-    onSuccess: ({ incident, sessionToken }) => {
-      storeIncidentSessionToken(incident.id, sessionToken);
+    mutationFn: () => {
+      if (!previewQuery.data) throw new Error('Enter a valid incident invite first.');
+      const incidentId = previewQuery.data.incident.id;
+      const sessionToken = getIncidentSessionToken(incidentId) ?? getLastIncidentSessionToken();
+      const isTouchDevice =
+        navigator.maxTouchPoints > 0 && !window.matchMedia('(min-width: 1024px)').matches;
+      window.localStorage.setItem('join-name', name.trim());
+      window.localStorage.setItem('join-organization', organization.trim());
+      return joinIncident(
+        {
+          ...(codeEntry ? { code: code.trim().toUpperCase() } : { token }),
+          displayName: name.trim(),
+          organization: organization.trim() || undefined,
+          role,
+          team: team.trim() || undefined,
+          deviceKind: isTouchDevice ? 'phone' : 'desktop',
+        },
+        sessionToken,
+      );
+    },
+    onSuccess: ({ incident, sessionToken, rejoined }) => {
+      storeParticipantSessionToken(incident.id, sessionToken);
+      if (!rejoined) {
+        window.sessionStorage.setItem(
+          `incident-join-start:${incident.id}`,
+          String(navigationStartedAt.current),
+        );
+      }
       navigate(`/i/${incident.id}`);
     },
   });
 
+  function chooseOrganization(value: string) {
+    setSelectedOrganization(value);
+    setOrganization(value === 'Other' ? '' : value);
+  }
+
   function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!name.trim()) return;
-    joinMutation.mutate({
-      ...(codeEntry ? { code: code.trim().toUpperCase() } : { token }),
-      displayName: name.trim(),
-      ...(organization.trim() ? { organization: organization.trim() } : {}),
-    });
+    if (!name.trim() || !previewQuery.data || joinMutation.isPending) return;
+    joinMutation.mutate();
   }
+
+  const preview = previewQuery.data;
+  const typeIcon = preview ? (typeIcons[preview.incident.type] ?? 'radio') : 'radio';
 
   return (
     <main className="join-page">
@@ -46,19 +109,30 @@ export function JoinPage() {
       <section className="join-card">
         <div className="join-status">
           <span className="join-status-icon">
-            <Icon name="radio" size={20} />
+            <Icon name={typeIcon} size={20} />
           </span>
           <span className="eyebrow">{codeEntry ? 'JOIN WITH A RADIO CODE' : 'YOU’RE INVITED'}</span>
         </div>
-        <h1>{codeEntry ? 'Enter your join code' : 'Join the incident'}</h1>
-        <p className="join-description">
-          {codeEntry
-            ? 'Enter the six-character code shared by your incident commander.'
-            : 'You have a secure link to join a response incident.'}
-        </p>
+        {preview ? (
+          <div className="join-incident-summary">
+            <h1>{preview.incident.title}</h1>
+            <p>
+              {preview.incident.type} · Invited by {preview.inviterOrganization}
+            </p>
+          </div>
+        ) : (
+          <>
+            <h1>{codeEntry ? 'Enter your join code' : 'Join the incident'}</h1>
+            <p className="join-description">
+              {codeEntry
+                ? 'Enter the six-character code shared by your incident commander.'
+                : 'Loading incident details…'}
+            </p>
+          </>
+        )}
         <form className="join-form" onSubmit={handleJoin}>
           {codeEntry && (
-            <>
+            <div className="join-code-field">
               <label htmlFor="join-code">6-character join code</label>
               <input
                 id="join-code"
@@ -72,34 +146,102 @@ export function JoinPage() {
                 onChange={(event) => setCode(event.target.value.toUpperCase())}
                 required
               />
-            </>
+              {previewQuery.error && (
+                <p className="form-error" role="alert">
+                  {previewQuery.error.message}
+                </p>
+              )}
+            </div>
           )}
-          <label htmlFor="responder-name">Your name or callsign</label>
+          <label htmlFor="responder-name">Your name</label>
           <input
             id="responder-name"
             autoComplete="name"
+            autoFocus
             placeholder="e.g. Medic 2"
             value={name}
             onChange={(event) => setName(event.target.value)}
             required
           />
-          <label htmlFor="responder-organization">Organization (optional)</label>
+          <fieldset className="join-organization-field">
+            <legend>Organisation</legend>
+            <div className="join-organization-chips" aria-label="Organisation choices">
+              {organizations.map((item) => (
+                <button
+                  type="button"
+                  className={selectedOrganization === item ? 'selected' : ''}
+                  aria-pressed={selectedOrganization === item}
+                  key={item}
+                  onClick={() => chooseOrganization(item)}
+                >
+                  {item}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={selectedOrganization === 'Other' ? 'selected' : ''}
+                aria-pressed={selectedOrganization === 'Other'}
+                onClick={() => chooseOrganization('Other')}
+              >
+                Other
+              </button>
+            </div>
+            <label className="sr-only" htmlFor="responder-organization">
+              Organisation name
+            </label>
+            <input
+              id="responder-organization"
+              autoComplete="organization"
+              placeholder="Or enter your organisation"
+              value={organization}
+              onChange={(event) => {
+                setOrganization(event.target.value);
+                setSelectedOrganization(
+                  organizations.includes(event.target.value) ? event.target.value : 'Other',
+                );
+              }}
+            />
+          </fieldset>
+          <fieldset className="join-role-field">
+            <legend>How are you working?</legend>
+            <div className="join-role-options">
+              <button
+                type="button"
+                className={role === 'field' ? 'selected' : ''}
+                aria-pressed={role === 'field'}
+                onClick={() => setRole('field')}
+              >
+                <Icon name="navigation" size={20} />
+                <span>On scene (phone)</span>
+              </button>
+              <button
+                type="button"
+                className={role === 'remote' ? 'selected' : ''}
+                aria-pressed={role === 'remote'}
+                onClick={() => setRole('remote')}
+              >
+                <Icon name="radio" size={20} />
+                <span>Remote (command post / HQ)</span>
+              </button>
+            </div>
+          </fieldset>
+          <label htmlFor="responder-team">Team / Crew (optional)</label>
           <input
-            id="responder-organization"
-            autoComplete="organization"
-            placeholder="e.g. Fire department"
-            value={organization}
-            onChange={(event) => setOrganization(event.target.value)}
+            id="responder-team"
+            autoComplete="organization-title"
+            placeholder="e.g. Engine 2"
+            value={team}
+            onChange={(event) => setTeam(event.target.value)}
           />
-          {joinMutation.error && (
+          {(joinMutation.error || (token && previewQuery.error)) && (
             <p className="form-error" role="alert">
-              {joinMutation.error.message}
+              {(joinMutation.error ?? previewQuery.error)?.message}
             </p>
           )}
           <button
             type="submit"
             className="button button-primary button-large"
-            disabled={joinMutation.isPending}
+            disabled={!preview || !name.trim() || joinMutation.isPending}
           >
             {joinMutation.isPending ? 'Joining…' : 'Join incident'}
             <Icon name="arrow" size={17} />

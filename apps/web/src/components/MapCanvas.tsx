@@ -1,5 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { getSite, type LatLng, type SiteFeature, type SiteFeatureCollection } from '../api';
 import { Icon } from './Icon';
 
@@ -21,6 +22,16 @@ interface MapCanvasProps {
   location?: LatLng;
   interactive?: boolean;
   onLocationChange?: (location: LatLng) => void;
+  onMapVisible?: () => void;
+  participantPositions?: Array<{
+    id: string;
+    displayName: string;
+    lat: number;
+    lng: number;
+    source: 'gps' | 'manual';
+  }>;
+  manualPlacementEnabled?: boolean;
+  onManualPosition?: (position: LatLng) => void;
 }
 
 const defaultBounds: SiteFeatureCollection['bbox'] = [-121.902, 37.398, -121.898, 37.402];
@@ -32,7 +43,12 @@ export default function MapCanvas({
   location,
   interactive = false,
   onLocationChange,
+  onMapVisible,
+  participantPositions = [],
+  manualPlacementEnabled = false,
+  onManualPosition,
 }: MapCanvasProps) {
+  const longPressTimer = useRef<number | null>(null);
   const siteQuery = useQuery({
     queryKey: ['site', siteId, incidentId],
     queryFn: () => getSite(siteId ?? '', incidentId, sessionToken),
@@ -40,6 +56,9 @@ export default function MapCanvas({
     staleTime: 300_000,
     retry: false,
   });
+  useEffect(() => {
+    onMapVisible?.();
+  }, [onMapVisible]);
   const site = siteQuery.data;
   const bounds = site?.bbox ?? fallbackBounds(location);
   const chooseLocation = (event: MouseEvent<HTMLDivElement>) => {
@@ -61,6 +80,27 @@ export default function MapCanvas({
       });
     }
   };
+  const stopLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+  const startLongPress = (event: PointerEvent<HTMLDivElement>) => {
+    if (!manualPlacementEnabled || !onManualPosition) return;
+    stopLongPress();
+    const { clientX, clientY, currentTarget } = event;
+    longPressTimer.current = window.setTimeout(() => {
+      const rect = currentTarget.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      onManualPosition({
+        lat: bounds[3] - y * (bounds[3] - bounds[1]),
+        lng: bounds[0] + x * (bounds[2] - bounds[0]),
+      });
+      longPressTimer.current = null;
+    }, 650);
+  };
   const showDemoContent = !siteId && !location;
 
   return (
@@ -68,6 +108,13 @@ export default function MapCanvas({
       className={`map-canvas ${interactive ? 'map-canvas-interactive' : ''}`}
       onClick={chooseLocation}
       onKeyDown={chooseCenter}
+      onPointerDown={startLongPress}
+      onPointerUp={stopLongPress}
+      onPointerCancel={stopLongPress}
+      onPointerLeave={stopLongPress}
+      onContextMenu={(event) => {
+        if (manualPlacementEnabled) event.preventDefault();
+      }}
       role={interactive ? 'button' : undefined}
       tabIndex={interactive ? 0 : undefined}
       aria-label={interactive ? 'Incident location map. Activate to place the marker.' : undefined}
@@ -172,6 +219,32 @@ export default function MapCanvas({
               INCIDENT
             </text>
           </g>
+        </svg>
+      )}
+      {participantPositions.length > 0 && (
+        <svg
+          className="map-participant-layer"
+          viewBox="0 0 540 440"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Responder locations"
+        >
+          {participantPositions.map((participant) => {
+            const [x, y] = project(participant.lng, participant.lat, bounds);
+            return (
+              <g
+                className={`participant-map-marker participant-map-marker-${participant.source}`}
+                key={participant.id}
+                transform={`translate(${x} ${y})`}
+              >
+                <circle r="13" />
+                <circle className="participant-map-marker-core" r="5" />
+                <text x="16" y="4">
+                  {participant.displayName}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       )}
       {showDemoContent && (

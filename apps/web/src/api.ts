@@ -77,6 +77,23 @@ export interface CreatedIncidentInvite {
   serverTime: number;
 }
 
+export interface JoinPreview {
+  incident: Pick<IncidentSummary, 'id' | 'title' | 'type'>;
+  inviterOrganization: string;
+}
+
+export interface IncidentStateParticipant {
+  id: string;
+  displayName: string;
+  organization: string;
+  role: string;
+  team?: string;
+  joinedAt: number;
+  joinMs: number | null;
+  position: { lat: number; lng: number; source: 'gps' | 'manual' } | null;
+  isSelf: boolean;
+}
+
 interface ApiErrorBody {
   message?: string;
 }
@@ -145,9 +162,25 @@ export function storeIncidentSessionToken(incidentId: string, token: string) {
   }
 }
 
+export function storeParticipantSessionToken(incidentId: string, token: string) {
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(`incident-session:${incidentId}`, token);
+    window.localStorage.setItem('last-incident-session-token', token);
+    window.sessionStorage.setItem(`incident-session:${incidentId}`, token);
+  }
+}
+
 export function getIncidentSessionToken(incidentId: string): string | null {
   if (typeof window === 'undefined') return null;
-  return window.sessionStorage.getItem(`incident-session:${incidentId}`);
+  return (
+    window.sessionStorage.getItem(`incident-session:${incidentId}`) ??
+    window.localStorage.getItem(`incident-session:${incidentId}`)
+  );
+}
+
+export function getLastIncidentSessionToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem('last-incident-session-token');
 }
 
 export function getIncidentInvites(incidentId: string, sessionToken: string) {
@@ -182,19 +215,45 @@ export function revokeIncidentInvite(incidentId: string, inviteId: string, sessi
   );
 }
 
-export function joinIncident(input: {
-  token?: string;
-  code?: string;
-  displayName: string;
-  organization?: string;
-}) {
+export function previewIncidentJoin(
+  input: { token?: string; code?: string },
+  sessionToken?: string | null,
+) {
+  return request<JoinPreview>('/api/join/preview', {
+    method: 'POST',
+    ...(sessionToken ? { headers: { authorization: `Bearer ${sessionToken}` } } : {}),
+    body: JSON.stringify(input),
+  });
+}
+
+export function joinIncident(
+  input: {
+    token?: string;
+    code?: string;
+    displayName: string;
+    organization?: string;
+    role: 'field' | 'remote';
+    team?: string;
+    deviceKind: 'phone' | 'tablet' | 'desktop';
+  },
+  existingSessionToken?: string | null,
+) {
   return request<{
     incident: IncidentSummary;
-    participant: { id: string; displayName: string; role: string };
+    participant: {
+      id: string;
+      displayName: string;
+      role: string;
+      team?: string;
+    };
     sessionToken: string;
+    rejoined: boolean;
     serverTime: number;
   }>('/api/join', {
     method: 'POST',
+    ...(existingSessionToken
+      ? { headers: { authorization: `Bearer ${existingSessionToken}` } }
+      : {}),
     body: JSON.stringify(input),
   });
 }
@@ -208,6 +267,44 @@ export function getOperatorIncident(id: string) {
 export function getParticipantIncident(id: string) {
   return request<{ incident: IncidentSummary; serverTime: number }>(
     `/api/incidents/${encodeURIComponent(id)}`,
+    {
+      headers: {
+        authorization: `Bearer ${getIncidentSessionToken(id) ?? ''}`,
+      },
+    },
+  );
+}
+
+export function getIncidentState(id: string, sessionToken: string) {
+  return request<{
+    incident: IncidentSummary;
+    participants: IncidentStateParticipant[];
+    serverTime: number;
+  }>(`/api/incidents/${encodeURIComponent(id)}/state`, {
+    headers: { authorization: `Bearer ${sessionToken}` },
+  });
+}
+
+export function recordParticipantJoinTime(id: string, sessionToken: string, joinMs: number) {
+  return request<{ recorded: true }>(`/api/incidents/${encodeURIComponent(id)}/join-metric`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify({ joinMs }),
+  });
+}
+
+export function reportParticipantPosition(
+  id: string,
+  sessionToken: string,
+  position: { lat: number; lng: number; accuracyM?: number; source: 'gps' | 'manual' },
+) {
+  return request<{ sampleId: string; recorded: true }>(
+    `/api/incidents/${encodeURIComponent(id)}/positions`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ ...position, capturedAt: Date.now() }),
+    },
   );
 }
 

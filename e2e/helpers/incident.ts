@@ -55,7 +55,7 @@ export async function joinAs(
   const page = await context.newPage();
 
   await page.goto(inviteUrl);
-  await page.getByLabel('Your name or callsign').fill(name);
+  await page.getByLabel('Your name').fill(name);
   if (org) await page.getByLabel('Organization (optional)').fill(org);
   await page.getByRole('button', { name: 'Join incident' }).click();
   await page.waitForURL(/\/i\/[^/]+$/);

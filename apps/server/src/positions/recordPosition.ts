@@ -12,6 +12,7 @@ export type RecordPositionInput = {
   lng: number;
   accuracy?: number;
   heading?: number;
+  source?: 'gps' | 'manual';
   capturedAt: number;
   receivedAt: number;
   actor: Actor;
@@ -83,6 +84,7 @@ function positionPayload(input: RecordPositionInput) {
     receivedAt: input.receivedAt,
     ...(input.accuracy !== undefined ? { accuracyM: input.accuracy } : {}),
     ...(input.heading !== undefined ? { headingDeg: input.heading } : {}),
+    ...(input.source !== undefined ? { source: input.source } : {}),
     ...(input.subjectKind === 'participant'
       ? { participantId: input.subjectId }
       : { droneId: input.subjectId }),
