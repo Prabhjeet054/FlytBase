@@ -430,4 +430,54 @@ describe('server realtime protocol', () => {
     });
     expect(forbiddenReply).toMatchObject({ ok: false, code: 'forbidden' });
   });
+
+  it('replies to ping with {t0, serverTime} and throttles presence.delta to max 1/s per incident', async () => {
+    const harness = makeHarness();
+    const { app } = await buildApp({
+      config,
+      prisma: harness.prisma,
+      eventStore: harness.eventStore,
+    });
+    apps.push(app);
+    const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
+
+    const socket = connectSocket(baseUrl, {
+      auth: { sessionToken: harness.token },
+      transports: ['websocket', 'polling'],
+      reconnection: false,
+    });
+    sockets.push(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('connect_error', reject);
+    });
+
+    const t0 = 123_456;
+    const pingReply = await new Promise<{ t0: number; serverTime: number }>((resolve) => {
+      socket.emit('ping', { t0 }, resolve);
+    });
+    expect(pingReply.t0).toBe(t0);
+    expect(typeof pingReply.serverTime).toBe('number');
+
+    const receivedDeltas: unknown[] = [];
+    socket.on('presence.delta', (payload: unknown) => {
+      receivedDeltas.push(payload);
+    });
+
+    // Emit 5 heartbeats within 50ms -> throttled to 1 immediate + 1 trailing (<= 2 over 1.2s)
+    for (let i = 0; i < 5; i += 1) {
+      socket.emit('heartbeat', {
+        battery: 80 - i,
+        charging: false,
+        networkType: '4g',
+        visibility: 'visible',
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(receivedDeltas.length).toBeLessThanOrEqual(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    expect(receivedDeltas.length).toBeGreaterThanOrEqual(1);
+    expect(receivedDeltas.length).toBeLessThanOrEqual(2);
+  });
 });

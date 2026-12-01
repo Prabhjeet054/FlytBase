@@ -9,9 +9,20 @@ import {
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { OutboxCommand } from './outbox';
+import type { ConnectionQuality } from './quality';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 export type CommandDeliveryStatus = 'sending' | 'sent';
+
+export interface PresenceDeltaItem {
+  participantId: string;
+  presence: 'connected' | 'disconnected';
+  lastSeenAt: number;
+  battery?: number;
+  charging?: boolean;
+  networkType?: string;
+  visibility?: 'visible' | 'hidden';
+}
 
 export interface TrackedCommand {
   clientId: string;
@@ -31,17 +42,42 @@ export interface RealtimeStoreState {
   incidentId: string | null;
   incidentState: IncidentState;
   connectionState: ConnectionState;
+  quality: ConnectionQuality;
+  rttMs: number | null;
+  downlinkMbps: number | null;
+  clockOffsetMs: number;
   lastEventAt: number | null;
   outbox: OutboxCommand[];
   commandStatuses: Record<string, TrackedCommand>;
+  presenceMeta: Record<string, PresenceDeltaItem>;
   reset: (incidentId?: string | null) => void;
-  setConnectionState: (connectionState: ConnectionState) => void;
+  setConnectionState: (connectionState: ConnectionState, quality?: ConnectionQuality) => void;
+  setNetworkMetrics: (metrics: {
+    quality: ConnectionQuality;
+    rttMs: number | null;
+    downlinkMbps: number | null;
+    clockOffsetMs: number;
+  }) => void;
   applySnapshot: (state: IncidentState, lastSeq: number) => void;
   applyEvent: (event: IncidentEvent) => { gap: GapRange | null };
   applyEventsBatch: (events: IncidentEvent[]) => { gap: GapRange | null };
+  applyPresenceDeltas: (deltas: PresenceDeltaItem[]) => void;
   setOutbox: (commands: OutboxCommand[]) => void;
   markCommandSending: (command: OutboxCommand) => void;
   markCommandSent: (clientId: string, seq: number) => void;
+}
+
+function defaultQualityForConnection(connectionState: ConnectionState): ConnectionQuality {
+  switch (connectionState) {
+    case 'offline':
+      return 'offline';
+    case 'reconnecting':
+      return 'bad';
+    case 'connecting':
+      return 'poor';
+    case 'connected':
+      return 'good';
+  }
 }
 
 export function createRealtimeStore() {
@@ -49,21 +85,37 @@ export function createRealtimeStore() {
     incidentId: null,
     incidentState: createInitialState(),
     connectionState: 'offline',
+    quality: 'offline',
+    rttMs: null,
+    downlinkMbps: null,
+    clockOffsetMs: 0,
     lastEventAt: null,
     outbox: [],
     commandStatuses: {},
+    presenceMeta: {},
 
     reset: (incidentId = null) =>
       set({
         incidentId,
         incidentState: createInitialState(),
         connectionState: incidentId ? 'connecting' : 'offline',
+        quality: incidentId ? 'poor' : 'offline',
+        rttMs: null,
+        downlinkMbps: null,
+        clockOffsetMs: 0,
         lastEventAt: null,
         outbox: [],
         commandStatuses: {},
+        presenceMeta: {},
       }),
 
-    setConnectionState: (connectionState) => set({ connectionState }),
+    setConnectionState: (connectionState, quality) =>
+      set({
+        connectionState,
+        quality: quality ?? defaultQualityForConnection(connectionState),
+      }),
+
+    setNetworkMetrics: (metrics) => set(metrics),
 
     applySnapshot: (snapshotState, lastSeq) => {
       const normalized =
@@ -121,6 +173,37 @@ export function createRealtimeStore() {
         set({ incidentState: current, lastEventAt: Date.now() });
       }
       return { gap: null };
+    },
+
+    applyPresenceDeltas: (deltas) => {
+      if (deltas.length === 0) return;
+      set((state) => {
+        const nextMeta = { ...state.presenceMeta };
+        let nextParticipants = state.incidentState.participants;
+        let participantsChanged = false;
+        for (const delta of deltas) {
+          nextMeta[delta.participantId] = delta;
+          const existing = nextParticipants[delta.participantId];
+          if (existing) {
+            if (!participantsChanged) {
+              nextParticipants = { ...nextParticipants };
+              participantsChanged = true;
+            }
+            nextParticipants[delta.participantId] = {
+              ...existing,
+              presence: delta.presence,
+              lastSeenAt: Math.max(existing.lastSeenAt, delta.lastSeenAt),
+              ...(delta.battery !== undefined ? { battery: delta.battery } : {}),
+            };
+          }
+        }
+        return {
+          incidentState: participantsChanged
+            ? { ...state.incidentState, participants: nextParticipants }
+            : state.incidentState,
+          presenceMeta: nextMeta,
+        };
+      });
     },
 
     setOutbox: (commands) =>

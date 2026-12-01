@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { IncidentSummary } from '../api';
+import { serverNow, useRealtimeStore } from '../realtime';
 
 function formatElapsed(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
@@ -18,20 +19,22 @@ export function IncidentStatusBar({
   serverTime: number;
   compact?: boolean;
 }) {
+  const clockOffsetMs = useRealtimeStore((state) => state.clockOffsetMs);
   const [serverOffset, setServerOffset] = useState(() => serverTime - Date.now());
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    setServerOffset(serverTime - Date.now());
-  }, [serverTime]);
+    setServerOffset(clockOffsetMs !== 0 ? clockOffsetMs : serverTime - Date.now());
+  }, [clockOffsetMs, serverTime]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const serverNow = now + serverOffset;
-  const endTime = incident.status === 'ended' ? (incident.endedAt ?? serverTime) : serverNow;
+  const currentServerTime = clockOffsetMs !== 0 ? serverNow() : now + serverOffset;
+  const endTime =
+    incident.status === 'ended' ? (incident.endedAt ?? serverTime) : currentServerTime;
   const elapsedMilliseconds = endTime - incident.createdAt;
   const elapsed = formatElapsed(elapsedMilliseconds);
 

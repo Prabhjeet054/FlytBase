@@ -14,6 +14,7 @@ import {
   type ParticipantRole,
 } from '../api';
 import { useUiStore } from '../stores/ui';
+import { serverNow, useRealtimeStore } from '../realtime';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
 
@@ -106,12 +107,17 @@ export function PeopleRoster({
   const [filter, setFilter] = useState<RosterFilter>('all');
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [teamName, setTeamName] = useState('');
-  const [now, setNow] = useState(Date.now());
+  const clockOffsetMs = useRealtimeStore((state) => state.clockOffsetMs);
+  const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
+  const [now, setNow] = useState(() => serverNow());
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const addToast = useUiStore((state) => state.addToast);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    setNow(serverNow());
+  }, [clockOffsetMs, participants]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(serverNow()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
   const self = participants.find((participant) => participant.isSelf);
@@ -219,6 +225,7 @@ export function PeopleRoster({
   function renderParticipant(participant: IncidentStateParticipant, index: number) {
     const isLeft = participant.leftAt !== null;
     const canEdit = canManage && !isLeft && participant.role !== 'owner';
+    const livePresence = presenceMeta[participant.id];
     return (
       <article
         className={[
@@ -229,6 +236,7 @@ export function PeopleRoster({
         ]
           .filter(Boolean)
           .join(' ')}
+        data-visibility={livePresence?.visibility}
         key={participant.id}
       >
         <span className={`avatar avatar-${avatarColors[index % avatarColors.length]}`}>

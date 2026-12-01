@@ -1449,10 +1449,11 @@ export function registerApiRoutes(
         lng: parsed.data.lng,
         ...(parsed.data.accuracyM !== undefined ? { accuracy: parsed.data.accuracyM } : {}),
         source: parsed.data.source,
-        capturedAt: parsed.data.capturedAt ?? now,
+        capturedAt: parsed.data.capturedAt,
         receivedAt: now,
         actor: { kind: 'participant', id: authorization.participant.id },
         occurredAt: now,
+        logger: request.log,
       });
       return { sampleId: result.sampleId, recorded: true };
     },

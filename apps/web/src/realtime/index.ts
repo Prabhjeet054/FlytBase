@@ -2,20 +2,42 @@ import { io } from 'socket.io-client';
 import { API_BASE_URL } from '../api';
 
 export {
+  HEARTBEAT_INTERVAL_MS,
   RECONNECT_INITIAL_DELAY_MS,
   RECONNECT_JITTER_FACTOR,
   RECONNECT_MAX_DELAY_MS,
   RealtimeClient,
   computeReconnectDelayMs,
 } from './RealtimeClient';
-export type { RealtimeClientOptions, RealtimeSocketLike, SocketFactory } from './RealtimeClient';
+export type {
+  HeartbeatPayload,
+  RealtimeClientOptions,
+  RealtimeSocketLike,
+  SocketFactory,
+} from './RealtimeClient';
+export {
+  CLOCK_SYNC_CONNECT_SAMPLES,
+  CLOCK_SYNC_INTERVAL_MS,
+  CLOCK_SYNC_MAX_SAMPLES,
+  ClockSyncTracker,
+  computeClockOffset,
+  computeClockSample,
+  getClockOffsetMs,
+  resetClockSync,
+  serverNow,
+  setClockOffsetMs,
+} from './clock';
+export type { ClockSample } from './clock';
 export { OutboxStore } from './outbox';
 export type { OutboxCommand, OutboxStorage } from './outbox';
+export { ConnectionQualityTracker, estimatePayloadBytes, getNavigatorConnection } from './quality';
+export type { ConnectionQuality, NetworkInformationLike } from './quality';
 export { createRealtimeStore, realtimeStore, useRealtimeStore } from './store';
 export type {
   CommandDeliveryStatus,
   ConnectionState,
   GapRange,
+  PresenceDeltaItem,
   RealtimeStoreApi,
   RealtimeStoreState,
   TrackedCommand,

@@ -175,7 +175,8 @@ describe('RealtimeClient', () => {
     expect(client.connectionState).toBe('offline');
     window.dispatchEvent(new Event('online'));
     expect(client.connectionState).toBe('connected');
-    expect(fakeSocket.emitted[fakeSocket.emitted.length - 1]).toEqual({
+    const helloCalls = fakeSocket.emitted.filter((e) => e.event === 'hello');
+    expect(helloCalls[helloCalls.length - 1]).toEqual({
       event: 'hello',
       args: [{ lastSeq: 5 }],
     });
@@ -271,5 +272,102 @@ describe('RealtimeClient', () => {
     });
     rerender(<OutboxStatusView />);
     expect(screen.getByText('Sent')).toBeInTheDocument();
+  });
+
+  it('runs 5 clock sync pings on connect, sends rich heartbeats, and updates presence/quality', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = createRealtimeStore();
+      let localNow = 2_000_000;
+      const serverClockOffset = 15_000;
+
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { effectiveType: '4g', downlink: 12 },
+      });
+
+      const fakeSocket = new FakeSocket();
+      const origEmit = fakeSocket.emit.bind(fakeSocket);
+      fakeSocket.emit = (event: string, ...args: unknown[]) => {
+        origEmit(event, ...args);
+        if (event === 'ping') {
+          const payload = args[0] as { t0: number };
+          const ack = args[1] as ((reply: { t0: number; serverTime: number }) => void) | undefined;
+          localNow += 20; // 20ms RTT
+          ack?.({ t0: payload.t0, serverTime: localNow + serverClockOffset - 10 });
+        }
+      };
+
+      const client = new RealtimeClient({
+        incidentId,
+        sessionToken: 'tok',
+        store,
+        outbox: new OutboxStore(createMemoryOutboxStorage()),
+        socketFactory: () => fakeSocket,
+        now: () => localNow,
+        syncGlobalClock: false,
+      });
+
+      await client.connect();
+      await vi.advanceTimersByTimeAsync(0);
+
+      const pingCountOnConnect = fakeSocket.emitted.filter((e) => e.event === 'ping').length;
+      expect(pingCountOnConnect).toBe(5);
+      expect(client.clockOffsetMs).toBe(serverClockOffset);
+      expect(client.rttMs).toBe(20);
+      expect(client.quality).toBe('good');
+
+      // Advance 5s -> heartbeat sent with networkType & visibility
+      await vi.advanceTimersByTimeAsync(5_000);
+      const heartbeats = fakeSocket.emitted.filter((e) => e.event === 'heartbeat');
+      expect(heartbeats).toHaveLength(1);
+      expect(heartbeats[0]?.args[0]).toMatchObject({
+        networkType: '4g',
+        visibility: 'visible',
+      });
+
+      // Advance to 30s -> periodic clock ping fires
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(fakeSocket.emitted.filter((e) => e.event === 'ping').length).toBe(6);
+
+      // Receive presence.delta -> updates store presenceMeta & participant
+      fakeSocket.serverEmit('snapshot', {
+        state: buildState([
+          makeEvent(1, 'participant.joined', {
+            id: ownerId,
+            incidentId,
+            displayName: 'Owner',
+            organization: 'Fire',
+            role: 'owner',
+            joinedAt: 1_000,
+            deviceKind: 'phone',
+            lastSeenAt: 1_000,
+          }),
+        ]),
+        lastSeq: 1,
+      });
+      fakeSocket.serverEmit('presence.delta', {
+        incidentId,
+        deltas: [
+          {
+            participantId: ownerId,
+            presence: 'connected',
+            lastSeenAt: 99_000,
+            battery: 76,
+            charging: false,
+            networkType: '4g',
+            visibility: 'visible',
+          },
+        ],
+      });
+      expect(client.state.participants[ownerId]?.lastSeenAt).toBe(99_000);
+      expect(client.state.participants[ownerId]?.battery).toBe(76);
+      expect(store.getState().presenceMeta[ownerId]?.networkType).toBe('4g');
+
+      client.disconnect();
+    } finally {
+      delete (navigator as { connection?: unknown }).connection;
+      vi.useRealTimers();
+    }
   });
 });

@@ -10,6 +10,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Socket } from 'socket.io';
 import { EventRejected } from '../events/errors.js';
 import type { EventStore } from '../events/eventStore.js';
+import { normalizeSampleTimestamps } from '../positions/timestamps.js';
 import type { IncidentProjectionManager } from './projections.js';
 
 export class DuplicateClientCommandError extends Error {
@@ -246,12 +247,18 @@ async function mapCommandToEvent(
     }
 
     case 'position.sample': {
+      const timestamps = normalizeSampleTimestamps(command.payload.capturedAt, now, deps.logger, {
+        kind: 'position',
+        incidentId,
+        participantId,
+      });
       return {
         eventType: 'position.sampled',
         payload: {
           ...command.payload,
           participantId,
-          receivedAt: now,
+          capturedAt: timestamps.capturedAt,
+          receivedAt: timestamps.receivedAt,
         },
       };
     }

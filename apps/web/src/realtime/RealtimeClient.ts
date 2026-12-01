@@ -10,10 +10,18 @@ import type {
 } from '@lir/shared';
 import { io, type ManagerOptions, type SocketOptions } from 'socket.io-client';
 import { API_BASE_URL } from '../api';
+import { CLOCK_SYNC_CONNECT_SAMPLES, CLOCK_SYNC_INTERVAL_MS, ClockSyncTracker } from './clock';
 import { OutboxStore, type OutboxCommand } from './outbox';
+import {
+  ConnectionQualityTracker,
+  estimatePayloadBytes,
+  getNavigatorConnection,
+  type ConnectionQuality,
+} from './quality';
 import {
   realtimeStore,
   type ConnectionState,
+  type PresenceDeltaItem,
   type RealtimeStoreApi,
   type RealtimeStoreState,
 } from './store';
@@ -21,6 +29,7 @@ import {
 export const RECONNECT_INITIAL_DELAY_MS = 500;
 export const RECONNECT_MAX_DELAY_MS = 10_000;
 export const RECONNECT_JITTER_FACTOR = 0.5;
+export const HEARTBEAT_INTERVAL_MS = 5_000;
 
 export function computeReconnectDelayMs(attempt: number, random: number = Math.random()): number {
   const clampedRandom = Math.min(1, Math.max(0, random));
@@ -30,6 +39,20 @@ export function computeReconnectDelayMs(attempt: number, random: number = Math.r
   );
   const minDelay = base * (1 - RECONNECT_JITTER_FACTOR);
   return Math.min(RECONNECT_MAX_DELAY_MS, Math.round(minDelay + (base - minDelay) * clampedRandom));
+}
+
+export interface HeartbeatPayload {
+  battery?: number;
+  charging?: boolean;
+  networkType?: string;
+  visibility: 'visible' | 'hidden';
+}
+
+interface BatteryManagerLike {
+  level: number;
+  charging: boolean;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
 }
 
 export interface RealtimeSocketLike {
@@ -59,6 +82,7 @@ export interface RealtimeClientOptions {
   socketFactory?: SocketFactory;
   now?: () => number;
   createId?: () => string;
+  syncGlobalClock?: boolean;
 }
 
 function defaultCreateId(): string {
@@ -86,6 +110,8 @@ export class RealtimeClient {
   private readonly socketFactory: SocketFactory;
   private readonly now: () => number;
   private readonly createId: () => string;
+  private readonly clockTracker: ClockSyncTracker;
+  private readonly qualityTracker = new ConnectionQualityTracker();
 
   private socket: RealtimeSocketLike | null = null;
   private intentionallyDisconnected = false;
@@ -93,8 +119,14 @@ export class RealtimeClient {
   private inFlightCommands = new Set<string>();
   private inFlightRangeFrom: number | null = null;
   private eventListeners = new Set<(event: IncidentEvent) => void>();
+  private clockSyncTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private cachedBattery: { battery: number; charging: boolean } | null = null;
+  private batteryManager: BatteryManagerLike | null = null;
+  private batteryUpdateListener: (() => void) | null = null;
   private onOnlineListener: (() => void) | null = null;
   private onOfflineListener: (() => void) | null = null;
+  private onVisibilityChangeListener: (() => void) | null = null;
 
   constructor(options: RealtimeClientOptions) {
     this.incidentId = options.incidentId;
@@ -107,10 +139,27 @@ export class RealtimeClient {
       ((url, socketOptions) => io(url, socketOptions) as unknown as RealtimeSocketLike);
     this.now = options.now ?? (() => Date.now());
     this.createId = options.createId ?? defaultCreateId;
+    this.clockTracker = new ClockSyncTracker(options.syncGlobalClock ?? true);
   }
 
   get connectionState(): ConnectionState {
     return this.store.getState().connectionState;
+  }
+
+  get quality(): ConnectionQuality {
+    return this.store.getState().quality;
+  }
+
+  get rttMs(): number | null {
+    return this.store.getState().rttMs;
+  }
+
+  get downlinkMbps(): number | null {
+    return this.store.getState().downlinkMbps;
+  }
+
+  get clockOffsetMs(): number {
+    return this.store.getState().clockOffsetMs;
   }
 
   get lastEventAt(): number | null {
@@ -146,17 +195,18 @@ export class RealtimeClient {
     this.store.getState().setOutbox(queued);
 
     this.attachNetworkListeners();
+    this.initBatteryObserver();
 
     if (!this.socket) {
       this.socket = this.createSocket();
     }
 
     if (isNavigatorOffline()) {
-      this.store.getState().setConnectionState('offline');
+      this.updateConnectionState('offline');
       return;
     }
 
-    this.store.getState().setConnectionState('connecting');
+    this.updateConnectionState('connecting');
     this.socket.connect();
   }
 
@@ -165,18 +215,66 @@ export class RealtimeClient {
     this.synced = false;
     this.inFlightCommands.clear();
     this.inFlightRangeFrom = null;
+    this.stopTimers();
     this.detachNetworkListeners();
+    this.detachBatteryObserver();
     this.socket?.disconnect();
-    this.store.getState().setConnectionState('offline');
+    this.updateConnectionState('offline');
   }
 
-  emitHeartbeat(payload?: { batteryPercent?: number }): void {
+  buildHeartbeatPayload(): HeartbeatPayload {
+    const networkType = getNavigatorConnection()?.effectiveType;
+    const visibility: 'visible' | 'hidden' =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden'
+        ? 'hidden'
+        : 'visible';
+
+    return {
+      ...(this.cachedBattery
+        ? { battery: this.cachedBattery.battery, charging: this.cachedBattery.charging }
+        : {}),
+      ...(networkType ? { networkType } : {}),
+      visibility,
+    };
+  }
+
+  emitHeartbeat(override?: Partial<HeartbeatPayload> & { batteryPercent?: number }): void {
     if (!this.socket?.connected) return;
-    if (payload) {
-      this.socket.emit('heartbeat', payload);
-    } else {
-      this.socket.emit('heartbeat');
-    }
+    const base = this.buildHeartbeatPayload();
+    this.socket.emit('heartbeat', override ? { ...base, ...override } : base);
+  }
+
+  async sendClockPing(): Promise<void> {
+    const socket = this.socket;
+    if (!socket?.connected) return;
+    const t0 = this.now();
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (reply?: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (
+          typeof reply === 'object' &&
+          reply !== null &&
+          'serverTime' in reply &&
+          typeof reply.serverTime === 'number'
+        ) {
+          const t1 = this.now();
+          const { sample } = this.clockTracker.addSample(t0, reply.serverTime, t1);
+          this.qualityTracker.recordRtt(sample.rtt);
+          this.qualityTracker.recordBytes(estimatePayloadBytes(reply), t1);
+          this.syncMetricsToStore();
+        }
+        resolve();
+      };
+
+      const timeout = setTimeout(() => finish(undefined), 5_000);
+      socket.emit('ping', { t0 }, (reply?: unknown) => {
+        clearTimeout(timeout);
+        finish(reply);
+      });
+    });
   }
 
   async sendCommand<TType extends SocketCommandType>(
@@ -237,12 +335,15 @@ export class RealtimeClient {
       this.synced = false;
       this.inFlightCommands.clear();
       this.inFlightRangeFrom = null;
-      this.store.getState().setConnectionState('connected');
+      this.updateConnectionState('connected');
+      this.startTimers();
       const lastSeq = this.store.getState().incidentState.lastSeq;
       socket.emit('hello', lastSeq > 0 ? { lastSeq } : {});
+      void this.runInitialClockSync();
     });
 
     socket.on('snapshot', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
       const payload = raw as SnapshotPayload;
       this.store.getState().applySnapshot(payload.state, payload.lastSeq);
       this.synced = true;
@@ -251,6 +352,7 @@ export class RealtimeClient {
     });
 
     socket.on('events.batch', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
       const payload = raw as EventsBatchPayload;
       const { gap } = this.store.getState().applyEventsBatch(payload.events);
       if (gap) {
@@ -265,6 +367,7 @@ export class RealtimeClient {
     });
 
     socket.on('incident-event', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
       const event = raw as IncidentEvent;
       if (event.incidentId !== this.incidentId) return;
       for (const listener of this.eventListeners) {
@@ -276,7 +379,15 @@ export class RealtimeClient {
       }
     });
 
+    socket.on('presence.delta', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
+      if (typeof raw === 'object' && raw !== null && 'deltas' in raw && Array.isArray(raw.deltas)) {
+        this.store.getState().applyPresenceDeltas(raw.deltas as PresenceDeltaItem[]);
+      }
+    });
+
     socket.on('command.ack', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
       const ack = raw as CommandAckPayload;
       if (ack && typeof ack.clientId === 'string' && typeof ack.seq === 'number') {
         void this.handleCommandAck(ack.clientId, ack.seq);
@@ -287,10 +398,11 @@ export class RealtimeClient {
       this.synced = false;
       this.inFlightCommands.clear();
       this.inFlightRangeFrom = null;
+      this.stopTimers();
       if (this.intentionallyDisconnected || isNavigatorOffline()) {
-        this.store.getState().setConnectionState('offline');
+        this.updateConnectionState('offline');
       } else {
-        this.store.getState().setConnectionState('reconnecting');
+        this.updateConnectionState('reconnecting');
       }
     });
 
@@ -298,21 +410,106 @@ export class RealtimeClient {
       this.synced = false;
       this.inFlightCommands.clear();
       if (isNavigatorOffline() || this.intentionallyDisconnected) {
-        this.store.getState().setConnectionState('offline');
+        this.updateConnectionState('offline');
       } else if (this.store.getState().connectionState !== 'connecting') {
-        this.store.getState().setConnectionState('reconnecting');
+        this.updateConnectionState('reconnecting');
       }
     });
 
     socket.io.on('reconnect_attempt', () => {
       if (isNavigatorOffline() || this.intentionallyDisconnected) {
-        this.store.getState().setConnectionState('offline');
+        this.updateConnectionState('offline');
       } else {
-        this.store.getState().setConnectionState('reconnecting');
+        this.updateConnectionState('reconnecting');
       }
     });
 
     return socket;
+  }
+
+  private async runInitialClockSync(): Promise<void> {
+    for (let i = 0; i < CLOCK_SYNC_CONNECT_SAMPLES; i += 1) {
+      if (!this.socket?.connected) return;
+      await this.sendClockPing();
+    }
+  }
+
+  private startTimers(): void {
+    this.stopTimers();
+    this.clockSyncTimer = setInterval(() => {
+      void this.sendClockPing();
+    }, CLOCK_SYNC_INTERVAL_MS);
+    this.heartbeatTimer = setInterval(() => {
+      this.emitHeartbeat();
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopTimers(): void {
+    if (this.clockSyncTimer !== null) {
+      clearInterval(this.clockSyncTimer);
+      this.clockSyncTimer = null;
+    }
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private recordIncomingBytes(payload: unknown): void {
+    const now = this.now();
+    const bytes = estimatePayloadBytes(payload);
+    this.qualityTracker.recordBytes(bytes, now);
+    this.syncMetricsToStore(now);
+  }
+
+  private updateConnectionState(connectionState: ConnectionState): void {
+    const quality = this.qualityTracker.evaluateQuality(connectionState, this.now());
+    this.store.getState().setConnectionState(connectionState, quality);
+  }
+
+  private syncMetricsToStore(now: number = this.now()): void {
+    const connectionState = this.store.getState().connectionState;
+    this.store.getState().setNetworkMetrics({
+      quality: this.qualityTracker.evaluateQuality(connectionState, now),
+      rttMs: this.qualityTracker.getRollingRttMs(),
+      downlinkMbps: this.qualityTracker.getEffectiveDownlinkMbps(now),
+      clockOffsetMs: this.clockTracker.getOffsetMs(),
+    });
+  }
+
+  private initBatteryObserver(): void {
+    if (typeof navigator === 'undefined') return;
+    const nav = navigator as Navigator & {
+      getBattery?: () => Promise<BatteryManagerLike>;
+    };
+    if (typeof nav.getBattery !== 'function' || this.batteryManager) return;
+
+    void nav
+      .getBattery()
+      .then((manager) => {
+        if (this.intentionallyDisconnected) return;
+        this.batteryManager = manager;
+        const update = () => {
+          this.cachedBattery = {
+            battery: Math.round(Math.min(1, Math.max(0, manager.level)) * 100),
+            charging: Boolean(manager.charging),
+          };
+        };
+        update();
+        this.batteryUpdateListener = update;
+        manager.addEventListener?.('levelchange', update);
+        manager.addEventListener?.('chargingchange', update);
+      })
+      .catch(() => undefined);
+  }
+
+  private detachBatteryObserver(): void {
+    if (this.batteryManager && this.batteryUpdateListener) {
+      this.batteryManager.removeEventListener?.('levelchange', this.batteryUpdateListener);
+      this.batteryManager.removeEventListener?.('chargingchange', this.batteryUpdateListener);
+    }
+    this.batteryManager = null;
+    this.batteryUpdateListener = null;
   }
 
   private requestMissingRange(fromSeq: number, toSeq?: number): void {
@@ -359,36 +556,47 @@ export class RealtimeClient {
   }
 
   private attachNetworkListeners(): void {
-    if (typeof window === 'undefined' || this.onOnlineListener || this.onOfflineListener) {
-      return;
+    if (typeof window !== 'undefined' && !this.onOnlineListener && !this.onOfflineListener) {
+      this.onOfflineListener = () => {
+        this.synced = false;
+        this.inFlightCommands.clear();
+        this.stopTimers();
+        this.updateConnectionState('offline');
+      };
+      this.onOnlineListener = () => {
+        if (this.intentionallyDisconnected) return;
+        if (!this.socket?.connected) {
+          this.updateConnectionState('reconnecting');
+          this.socket?.connect();
+        } else if (this.synced) {
+          void this.flushOutbox();
+        }
+      };
+      window.addEventListener('offline', this.onOfflineListener);
+      window.addEventListener('online', this.onOnlineListener);
     }
-    this.onOfflineListener = () => {
-      this.synced = false;
-      this.inFlightCommands.clear();
-      this.store.getState().setConnectionState('offline');
-    };
-    this.onOnlineListener = () => {
-      if (this.intentionallyDisconnected) return;
-      if (!this.socket?.connected) {
-        this.store.getState().setConnectionState('reconnecting');
-        this.socket?.connect();
-      } else if (this.synced) {
-        void this.flushOutbox();
-      }
-    };
-    window.addEventListener('offline', this.onOfflineListener);
-    window.addEventListener('online', this.onOnlineListener);
+    if (typeof document !== 'undefined' && !this.onVisibilityChangeListener) {
+      this.onVisibilityChangeListener = () => {
+        this.emitHeartbeat();
+      };
+      document.addEventListener('visibilitychange', this.onVisibilityChangeListener);
+    }
   }
 
   private detachNetworkListeners(): void {
-    if (typeof window === 'undefined') return;
-    if (this.onOfflineListener) {
-      window.removeEventListener('offline', this.onOfflineListener);
-      this.onOfflineListener = null;
+    if (typeof window !== 'undefined') {
+      if (this.onOfflineListener) {
+        window.removeEventListener('offline', this.onOfflineListener);
+        this.onOfflineListener = null;
+      }
+      if (this.onOnlineListener) {
+        window.removeEventListener('online', this.onOnlineListener);
+        this.onOnlineListener = null;
+      }
     }
-    if (this.onOnlineListener) {
-      window.removeEventListener('online', this.onOnlineListener);
-      this.onOnlineListener = null;
+    if (typeof document !== 'undefined' && this.onVisibilityChangeListener) {
+      document.removeEventListener('visibilitychange', this.onVisibilityChangeListener);
+      this.onVisibilityChangeListener = null;
     }
   }
 }

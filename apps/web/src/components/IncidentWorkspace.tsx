@@ -116,6 +116,7 @@ const rosterEventTypes: IncidentEvent['type'][] = [
   'participant.connected',
   'participant.disconnected',
   'participant.updated',
+  'position.sampled',
   'handover.note',
   'ownership.transferred',
 ];
@@ -139,6 +140,8 @@ const connectionLabels: Record<ConnectionState, string> = {
 
 function ConnectionBanner() {
   const connectionState = useRealtimeStore((state) => state.connectionState);
+  const quality = useRealtimeStore((state) => state.quality);
+  const rttMs = useRealtimeStore((state) => state.rttMs);
   const lastEventAt = useRealtimeStore((state) => state.lastEventAt);
   const outboxCount = useRealtimeStore((state) => state.outbox.length);
   const lastSyncLabel = lastEventAt
@@ -146,12 +149,13 @@ function ConnectionBanner() {
     : 'awaiting events';
 
   return (
-    <div className="connection-banner" role="status">
+    <div className="connection-banner" role="status" data-quality={quality}>
       <span className="connection-banner-mark">
         <Icon name="wifi" size={14} />
       </span>
       <span>
-        <strong>{connectionLabels[connectionState]}</strong> · {lastSyncLabel}
+        <strong>{connectionLabels[connectionState]}</strong> · {quality}
+        {rttMs !== null ? ` (${rttMs}ms)` : ''} · {lastSyncLabel}
         {outboxCount > 0 ? ` · ${outboxCount} queued` : ''}
       </span>
       <FreshnessBadge state={connectionFreshness[connectionState]} />
@@ -577,9 +581,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       sessionToken: incidentSessionToken,
     });
     realtimeClientRef.current = client;
-    const heartbeatTimer = window.setInterval(() => {
-      client.emitHeartbeat();
-    }, 5_000);
     const offEvent = client.onEvent((event: IncidentEvent) => {
       if (event.incidentId !== incidentId) return;
       if (event.type === 'incident.ended') {
@@ -649,7 +650,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     });
     void client.connect();
     return () => {
-      window.clearInterval(heartbeatTimer);
       offEvent();
       client.disconnect();
       if (realtimeClientRef.current === client) {

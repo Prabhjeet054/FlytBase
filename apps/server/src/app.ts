@@ -9,6 +9,7 @@ import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
 import type { EventStore } from './events/eventStore.js';
 import { handleSocketCommand } from './realtime/commands.js';
+import { PresenceDeltaBroadcaster, parseHeartbeatPayload } from './realtime/presence.js';
 import { IncidentProjectionManager } from './realtime/projections.js';
 
 export type AppOptions = {
@@ -98,6 +99,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   const io = new Server(app.server, {
     cors: { origin: config.PUBLIC_BASE_URL },
   });
+  const presenceBroadcaster = new PresenceDeltaBroadcaster(io);
 
   io.use(async (socket, next) => {
     const token = socketSessionToken(socket.handshake.auth, socket.handshake.headers);
@@ -196,9 +198,32 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     });
 
     let lastHeartbeatAt = Date.now();
+    socket.on('ping', (payload: unknown, ack?: unknown) => {
+      const t0 =
+        typeof payload === 'object' &&
+        payload !== null &&
+        't0' in payload &&
+        typeof payload.t0 === 'number'
+          ? payload.t0
+          : Date.now();
+      const reply = { t0, serverTime: Date.now() };
+      if (typeof ack === 'function') {
+        (ack as (value: typeof reply) => void)(reply);
+      } else {
+        socket.emit('pong', reply);
+      }
+    });
+
     socket.on('heartbeat', (payload: unknown) => {
       lastHeartbeatAt = Date.now();
-      const batteryPercent = heartbeatBatteryPercent(payload);
+      const parsedHeartbeat = parseHeartbeatPayload(payload);
+      const batteryPercent = parsedHeartbeat.battery;
+      presenceBroadcaster.record(incidentId, {
+        participantId,
+        presence: 'connected',
+        lastSeenAt: lastHeartbeatAt,
+        ...parsedHeartbeat,
+      });
       void queuePresenceOperation(participantId, async () => {
         const updated = await prisma.participant.updateMany({
           where: { id: participantId, incidentId, leftAt: null },
@@ -346,25 +371,13 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     closing = true;
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
+    presenceBroadcaster.close();
     eventStore.emitter.off('appended', publishIncidentEvent);
     await projections.flushSnapshots();
     await io.close();
   });
 
   return { app, io, projections };
-}
-
-function heartbeatBatteryPercent(payload: unknown): number | undefined {
-  if (typeof payload !== 'object' || payload === null || !('batteryPercent' in payload)) {
-    return undefined;
-  }
-  const batteryPercent = payload.batteryPercent;
-  return typeof batteryPercent === 'number' &&
-    Number.isInteger(batteryPercent) &&
-    batteryPercent >= 0 &&
-    batteryPercent <= 100
-    ? batteryPercent
-    : undefined;
 }
 
 function socketSessionToken(
