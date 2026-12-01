@@ -16,6 +16,8 @@ const contours = [
 
 interface MapCanvasProps {
   siteId?: string;
+  incidentId?: string;
+  sessionToken?: string | null;
   location?: LatLng;
   interactive?: boolean;
   onLocationChange?: (location: LatLng) => void;
@@ -25,13 +27,15 @@ const defaultBounds: SiteFeatureCollection['bbox'] = [-121.902, 37.398, -121.898
 
 export default function MapCanvas({
   siteId,
+  incidentId,
+  sessionToken,
   location,
   interactive = false,
   onLocationChange,
 }: MapCanvasProps) {
   const siteQuery = useQuery({
-    queryKey: ['site', siteId],
-    queryFn: () => getSite(siteId ?? ''),
+    queryKey: ['site', siteId, incidentId],
+    queryFn: () => getSite(siteId ?? '', incidentId, sessionToken),
     enabled: Boolean(siteId),
     staleTime: 300_000,
     retry: false,

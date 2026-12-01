@@ -56,6 +56,7 @@ function AppRoutes() {
         <Route path="/ops" element={<OperatorPage />} />
         <Route path="/ops/incidents/:id" element={<OperatorIncidentRoute />} />
         <Route path="/j/:token" element={<JoinPage />} />
+        <Route path="/code" element={<JoinPage />} />
         <Route path="/i/:incidentId" element={<ParticipantPage />} />
         <Route path="/review/:incidentId" element={<ReviewRoute />} />
         <Route path="*" element={<NotFoundPage />} />

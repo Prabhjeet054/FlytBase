@@ -54,20 +54,29 @@ model Participant {
 }
 
 model Invite {
-  id         String  @id @db.Uuid
-  incidentId String  @db.Uuid
-  tokenHash  String
-  label      String
-  createdBy  String  @db.Uuid
-  createdAt  BigInt
-  expiresAt  BigInt?
-  revokedAt  BigInt?
-  maxUses    Int?
-  uses       Int     @default(0)
+  id          String  @id @db.Uuid
+  incidentId  String  @db.Uuid
+  tokenHash   String  @unique
+  codeHash    String? @unique
+  label       String
+  defaultRole String  @default("field")
+  createdBy   String  @db.Uuid
+  createdAt   BigInt
+  expiresAt   BigInt?
+  revokedAt   BigInt?
+  maxUses     Int?
+  uses        Int     @default(0)
 
   incident Incident @relation(fields: [incidentId], references: [id])
 
   @@index([incidentId])
+}
+
+model JoinCodeRateLimit {
+  ipHash          String  @id
+  windowStartedAt BigInt
+  attempts        Int
+  lockedUntil     BigInt?
 }
 
 model Session {
@@ -155,8 +164,8 @@ model Receipt {
 }
 
 model Media {
-  id         String  @id @db.Uuid
-  incidentId String  @db.Uuid
+  id         String @id @db.Uuid
+  incidentId String @db.Uuid
   kind       String
   mime       String
   bytes      Int

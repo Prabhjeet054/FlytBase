@@ -1,7 +1,12 @@
 import { lazy, Suspense, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ApiError, getOperatorIncident, getParticipantIncident } from '../api';
+import {
+  ApiError,
+  getIncidentSessionToken,
+  getOperatorIncident,
+  getParticipantIncident,
+} from '../api';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
@@ -10,6 +15,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 
 const MapCanvas = lazy(() => import('./MapCanvas'));
+const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
 
 type WorkspaceMode = 'operator' | 'participant';
 type WorkspaceTab = 'Feed' | 'People' | 'Drones' | 'Messages';
@@ -342,6 +348,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
+  const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
   const previousSheetLevel = useRef(sheetLevel);
   const addToast = useUiStore((state) => state.addToast);
   const isOperator = mode === 'operator';
@@ -365,6 +372,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }
 
   const { incident, serverTime } = incidentQuery.data;
+  const incidentSessionToken = getIncidentSessionToken(incidentId);
+  const inviteSessionToken = isOperator ? incidentSessionToken : null;
 
   function handleShareAction(action: string) {
     setShareOpen(false);
@@ -392,6 +401,15 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         <header className="mobile-status-bar">
           <IncidentStatusBar incident={incident} serverTime={serverTime} compact />
           <div className="mobile-status-actions">
+            {isOperator && (
+              <button
+                type="button"
+                className="mobile-invite-button"
+                onClick={() => setInviteSheetOpen(true)}
+              >
+                <Icon name="people" size={16} /> Invite
+              </button>
+            )}
             <ThemeToggle />
             <FreshnessBadge state="live" />
           </div>
@@ -415,9 +433,18 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               <Icon name="alert" size={16} /> Alert
             </button>
             {isOperator && (
-              <Link className="header-control" to={`/review/${incidentId}`}>
-                <Icon name="activity" size={16} /> Review
-              </Link>
+              <>
+                <button
+                  type="button"
+                  className="header-control"
+                  onClick={() => setInviteSheetOpen(true)}
+                >
+                  <Icon name="people" size={16} /> Invite people
+                </button>
+                <Link className="header-control" to={`/review/${incidentId}`}>
+                  <Icon name="activity" size={16} /> Review
+                </Link>
+              </>
             )}
             <ThemeToggle />
           </div>
@@ -452,7 +479,12 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </div>
             }
           >
-            <MapCanvas siteId={incident.siteId} location={incident.location} />
+            <MapCanvas
+              siteId={incident.siteId}
+              incidentId={incident.id}
+              sessionToken={incidentSessionToken}
+              location={incident.location}
+            />
           </Suspense>
           <div className="map-toolbar">
             <button
@@ -573,6 +605,16 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       )}
 
       {alertOpen && <FullScreenAlert onClose={() => setAlertOpen(false)} />}
+      {inviteSheetOpen && isOperator && (
+        <Suspense fallback={<div className="invite-sheet-loading">Loading invite tools…</div>}>
+          <InvitePeopleSheet
+            incidentId={incidentId}
+            incidentTitle={incident.title}
+            sessionToken={inviteSessionToken}
+            onClose={() => setInviteSheetOpen(false)}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }

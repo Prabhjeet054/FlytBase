@@ -38,7 +38,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function createTestApp() {
+function createTestApp(queryRaw?: (...args: unknown[]) => Promise<unknown[]>) {
   const tx = {
     incident: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -47,17 +47,28 @@ function createTestApp() {
         endedAt: null,
       })),
     },
+    invite: {
+      findUnique: vi.fn(async () => null),
+      update: vi.fn(async () => ({})),
+    },
     participant: { create: vi.fn(async () => ({})) },
     session: { create: vi.fn(async () => ({})) },
   };
   const prisma = {
-    $queryRaw: vi.fn(async () => [{ ok: 1 }]),
+    $queryRaw: vi.fn(queryRaw ?? (async () => [{ ok: 1 }])),
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) =>
       callback(tx),
     ),
     incident: {
       findMany: vi.fn(async () => [incidentRow]),
       findUnique: vi.fn(async () => incidentRow),
+    },
+    invite: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data) },
+    session: {
+      findFirst: vi.fn(async () => ({
+        incidentId,
+        participant: { id: ownerParticipantId, role: 'owner', leftAt: null },
+      })),
     },
   } as unknown as PrismaClient;
   const append = vi.fn(async (incidentId: string, type: string) => {
@@ -107,6 +118,57 @@ describe('operator and site API', () => {
     expect(accepted.headers['set-cookie']).toContain('Secure');
     expect(accepted.headers['set-cookie']).toContain('SameSite=Lax');
     expect(accepted.headers['set-cookie']).toContain('Max-Age=43200');
+  });
+
+  it('generates radio codes using only the unambiguous alphabet', async () => {
+    const { built } = createTestApp();
+    const { app } = await built;
+    apps.push(app);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/invites`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(201);
+    const { code } = response.json<{ code: string }>();
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    expect(code).not.toMatch(/[0O1I]/);
+  });
+
+  it('locks out the eleventh invalid join code from the same IP in a minute', async () => {
+    let attempts = 0;
+    const { built } = createTestApp(async () => {
+      attempts += 1;
+      return [
+        {
+          attempts,
+          lockedUntil: attempts >= 11 ? BigInt(Date.now() + 60_000) : null,
+        },
+      ];
+    });
+    const { app } = await built;
+    apps.push(app);
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/join',
+        remoteAddress: '192.0.2.45',
+        payload: { code: 'AAAAAA', displayName: 'Unknown' },
+      });
+      expect(response.statusCode).toBe(404);
+    }
+
+    const lockedOut = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      remoteAddress: '192.0.2.45',
+      payload: { code: 'AAAAAA', displayName: 'Unknown' },
+    });
+    expect(lockedOut.statusCode).toBe(429);
   });
 
   it('creates an owner participant, session, and ordered incident events', async () => {
@@ -163,8 +225,15 @@ describe('operator and site API', () => {
 
     const unauthorized = await app.inject({ method: 'GET', url: '/api/ops/incidents' });
     expect(unauthorized.statusCode).toBe(401);
+    const unauthorizedSites = await app.inject({ method: 'GET', url: '/api/sites' });
+    expect(unauthorizedSites.statusCode).toBe(401);
+    const cookie = await login(app);
 
-    const site = await app.inject({ method: 'GET', url: '/api/sites/chemical-site' });
+    const site = await app.inject({
+      method: 'GET',
+      url: '/api/sites/chemical-site',
+      headers: { cookie },
+    });
     expect(site.statusCode).toBe(200);
     const siteData = siteCollectionSchema.parse(site.json());
     expect(siteData.type).toBe('FeatureCollection');
@@ -174,7 +243,11 @@ describe('operator and site API', () => {
         expect.objectContaining({ properties: expect.objectContaining({ label: 'Building C' }) }),
       ]),
     );
-    const sites = await app.inject({ method: 'GET', url: '/api/sites' });
+    const sites = await app.inject({
+      method: 'GET',
+      url: '/api/sites',
+      headers: { cookie },
+    });
     expect(sites.json().sites).toHaveLength(3);
   });
 });

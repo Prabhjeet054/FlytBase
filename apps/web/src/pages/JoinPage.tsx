@@ -1,18 +1,33 @@
 import { useState, type FormEvent } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { FreshnessBadge } from '../components/FreshnessBadge';
+import { joinIncident, storeIncidentSessionToken } from '../api';
 import { Icon } from '../components/Icon';
 import { ThemeToggle } from '../components/ThemeToggle';
 
 export function JoinPage() {
-  const { token = 'invite' } = useParams();
+  const { token } = useParams();
   const [name, setName] = useState('');
+  const [organization, setOrganization] = useState('');
+  const [code, setCode] = useState('');
   const navigate = useNavigate();
+  const codeEntry = !token;
+  const joinMutation = useMutation({
+    mutationFn: joinIncident,
+    onSuccess: ({ incident, sessionToken }) => {
+      storeIncidentSessionToken(incident.id, sessionToken);
+      navigate(`/i/${incident.id}`);
+    },
+  });
 
   function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) return;
-    navigate(`/i/${encodeURIComponent(token)}`);
+    joinMutation.mutate({
+      ...(codeEntry ? { code: code.trim().toUpperCase() } : { token }),
+      displayName: name.trim(),
+      ...(organization.trim() ? { organization: organization.trim() } : {}),
+    });
   }
 
   return (
@@ -33,28 +48,32 @@ export function JoinPage() {
           <span className="join-status-icon">
             <Icon name="radio" size={20} />
           </span>
-          <span className="eyebrow">YOU’RE INVITED TO JOIN</span>
+          <span className="eyebrow">{codeEntry ? 'JOIN WITH A RADIO CODE' : 'YOU’RE INVITED'}</span>
         </div>
-        <h1>
-          North Ridge
-          <br />
-          Search &amp; Rescue
-        </h1>
-        <div className="join-meta">
-          <span>
-            <Icon name="mapPin" size={15} /> North Ridge sector
-          </span>
-          <span>
-            <Icon name="clock" size={15} /> Active · 42 min
-          </span>
-        </div>
-        <div className="join-live-row">
-          <span className="join-live-copy">
-            <span className="live-dot" /> Incident is active
-          </span>
-          <FreshnessBadge state="live" />
-        </div>
+        <h1>{codeEntry ? 'Enter your join code' : 'Join the incident'}</h1>
+        <p className="join-description">
+          {codeEntry
+            ? 'Enter the six-character code shared by your incident commander.'
+            : 'You have a secure link to join a response incident.'}
+        </p>
         <form className="join-form" onSubmit={handleJoin}>
+          {codeEntry && (
+            <>
+              <label htmlFor="join-code">6-character join code</label>
+              <input
+                id="join-code"
+                autoCapitalize="characters"
+                autoComplete="one-time-code"
+                inputMode="text"
+                maxLength={6}
+                pattern="[A-HJ-NP-Z2-9a-hj-np-z]{6}"
+                placeholder="e.g. 7K2M8Q"
+                value={code}
+                onChange={(event) => setCode(event.target.value.toUpperCase())}
+                required
+              />
+            </>
+          )}
           <label htmlFor="responder-name">Your name or callsign</label>
           <input
             id="responder-name"
@@ -64,8 +83,26 @@ export function JoinPage() {
             onChange={(event) => setName(event.target.value)}
             required
           />
-          <button type="submit" className="button button-primary button-large">
-            Join incident <Icon name="arrow" size={17} />
+          <label htmlFor="responder-organization">Organization (optional)</label>
+          <input
+            id="responder-organization"
+            autoComplete="organization"
+            placeholder="e.g. Fire department"
+            value={organization}
+            onChange={(event) => setOrganization(event.target.value)}
+          />
+          {joinMutation.error && (
+            <p className="form-error" role="alert">
+              {joinMutation.error.message}
+            </p>
+          )}
+          <button
+            type="submit"
+            className="button button-primary button-large"
+            disabled={joinMutation.isPending}
+          >
+            {joinMutation.isPending ? 'Joining…' : 'Join incident'}
+            <Icon name="arrow" size={17} />
           </button>
         </form>
         <div className="no-install-note join-install-note">

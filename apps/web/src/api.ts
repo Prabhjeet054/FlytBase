@@ -58,6 +58,25 @@ export interface SiteFeatureCollection {
   features: SiteFeature[];
 }
 
+export interface IncidentInvite {
+  id: string;
+  label: string;
+  defaultRole: string;
+  createdAt: number;
+  expiresAt: number | null;
+  revokedAt: number | null;
+  maxUses: number | null;
+  uses: number;
+}
+
+export interface CreatedIncidentInvite {
+  invite: IncidentInvite;
+  url: string;
+  code: string;
+  codeUrl: string;
+  serverTime: number;
+}
+
 interface ApiErrorBody {
   message?: string;
 }
@@ -120,6 +139,66 @@ export function createOperatorIncident(input: {
   });
 }
 
+export function storeIncidentSessionToken(incidentId: string, token: string) {
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.setItem(`incident-session:${incidentId}`, token);
+  }
+}
+
+export function getIncidentSessionToken(incidentId: string): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.sessionStorage.getItem(`incident-session:${incidentId}`);
+}
+
+export function getIncidentInvites(incidentId: string, sessionToken: string) {
+  return request<{ invites: IncidentInvite[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/invites`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function createIncidentInvite(
+  incidentId: string,
+  sessionToken: string,
+  input: { label?: string },
+) {
+  return request<CreatedIncidentInvite>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/invites`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function revokeIncidentInvite(incidentId: string, inviteId: string, sessionToken: string) {
+  return request<{ revoked: true }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/invites/${encodeURIComponent(inviteId)}`,
+    {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${sessionToken}` },
+    },
+  );
+}
+
+export function joinIncident(input: {
+  token?: string;
+  code?: string;
+  displayName: string;
+  organization?: string;
+}) {
+  return request<{
+    incident: IncidentSummary;
+    participant: { id: string; displayName: string; role: string };
+    sessionToken: string;
+    serverTime: number;
+  }>('/api/join', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 export function getOperatorIncident(id: string) {
   return request<{ incident: IncidentSummary; serverTime: number }>(
     `/api/ops/incidents/${encodeURIComponent(id)}`,
@@ -136,6 +215,12 @@ export function getSites() {
   return request<{ sites: SiteSummary[] }>('/api/sites');
 }
 
-export function getSite(siteId: string) {
+export function getSite(siteId: string, incidentId?: string, sessionToken?: string | null) {
+  if (incidentId) {
+    return request<SiteFeatureCollection>(
+      `/api/incidents/${encodeURIComponent(incidentId)}/sites/${encodeURIComponent(siteId)}`,
+      sessionToken ? { headers: { authorization: `Bearer ${sessionToken}` } } : undefined,
+    );
+  }
   return request<SiteFeatureCollection>(`/api/sites/${encodeURIComponent(siteId)}`);
 }

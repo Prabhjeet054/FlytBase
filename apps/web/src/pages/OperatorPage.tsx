@@ -7,6 +7,7 @@ import {
   getOperatorIncidents,
   getSites,
   loginOperator,
+  storeIncidentSessionToken,
   type LatLng,
 } from '../api';
 import { Icon, type IconName } from '../components/Icon';
@@ -160,7 +161,8 @@ function OperatorConsole({
   const navigate = useNavigate();
   const createMutation = useMutation({
     mutationFn: createOperatorIncident,
-    onSuccess: async ({ incident }) => {
+    onSuccess: async ({ incident, ownerSessionToken }) => {
+      storeIncidentSessionToken(incident.id, ownerSessionToken);
       await queryClient.invalidateQueries({ queryKey: ['ops', 'incidents'] });
       navigate(`/ops/incidents/${incident.id}`);
     },

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -105,5 +105,240 @@ describe('operator API against Postgres', () => {
       { seq: 1, type: 'incident.created' },
       { seq: 2, type: 'participant.joined' },
     ]);
+  });
+
+  it('creates a hashed, incident-scoped invite and enforces join-code lockout', async ({
+    skip,
+  }) => {
+    if (!prisma || !built) skip();
+    const { app } = built!;
+    const ownerLogin = await app.inject({
+      method: 'POST',
+      url: '/api/ops/login',
+      payload: { passcode: config.OPERATOR_PASSCODE },
+    });
+    const ownerCookie = ownerLogin.headers['set-cookie'];
+    if (typeof ownerCookie !== 'string') throw new Error('Expected operator session cookie');
+    const incidentResponse = await app.inject({
+      method: 'POST',
+      url: '/api/ops/incidents',
+      headers: { cookie: ownerCookie.split(';', 1)[0] },
+      payload: {
+        title: `Invite integration ${randomUUID()}`,
+        type: 'fire',
+        location: { lat: 37.4, lng: -121.9 },
+        siteId: 'chemical-site',
+      },
+    });
+    const { incident, ownerSessionToken } = incidentResponse.json<{
+      incident: { id: string };
+      ownerSessionToken: string;
+    }>();
+
+    const inviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Fire dept', maxUses: 1 },
+    });
+    expect(inviteResponse.statusCode).toBe(201);
+    const createdInvite = inviteResponse.json<{
+      invite: { id: string; label: string; uses: number; maxUses: number };
+      url: string;
+      code: string;
+      codeUrl: string;
+    }>();
+    const token = new URL(createdInvite.url).pathname.split('/').at(-1);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(Buffer.from(token!, 'base64url')).toHaveLength(32);
+    expect(createdInvite.code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    expect(createdInvite.code).not.toMatch(/[0O1I]/);
+    expect(createdInvite.codeUrl).toBe(`${config.PUBLIC_BASE_URL}/code`);
+    expect(createdInvite.invite).toMatchObject({ label: 'Fire dept', uses: 0, maxUses: 1 });
+
+    const storedInvite = await prisma!.invite.findUnique({
+      where: { id: createdInvite.invite.id },
+    });
+    expect(storedInvite?.tokenHash).toBe(createHash('sha256').update(token!).digest('hex'));
+    expect(storedInvite?.codeHash).toBe(
+      createHmac('sha256', config.SESSION_SECRET).update(createdInvite.code).digest('hex'),
+    );
+    const storedInviteJson = JSON.stringify(storedInvite, (_key, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    );
+    expect(storedInviteJson).not.toContain(token);
+    expect(storedInvite?.codeHash).not.toContain(createdInvite.code);
+
+    const listedInvites = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+    });
+    expect(listedInvites.json().invites[0]).not.toHaveProperty('tokenHash');
+    expect(listedInvites.json().invites[0]).not.toHaveProperty('codeHash');
+
+    const joined = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { code: createdInvite.code, displayName: 'Radio Medic' },
+    });
+    expect(joined.statusCode).toBe(201);
+    const joinedBody = joined.json<{
+      incident: { id: string; siteId?: string };
+      participant: { role: string };
+      sessionToken: string;
+    }>();
+    expect(joinedBody.incident).toMatchObject({ id: incident.id, siteId: 'chemical-site' });
+    expect(joinedBody.participant.role).toBe('field');
+    expect(joinedBody).not.toHaveProperty('incidents');
+    expect(joinedBody).not.toHaveProperty('sites');
+    expect(joinedBody).not.toHaveProperty('drones');
+    expect(joinedBody).not.toHaveProperty('operator');
+    const scopedSite = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/sites/chemical-site`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(scopedSite.statusCode).toBe(200);
+    expect(scopedSite.json().id).toBe('chemical-site');
+
+    const otherIncidentResponse = await app.inject({
+      method: 'POST',
+      url: '/api/ops/incidents',
+      headers: { cookie: ownerCookie.split(';', 1)[0] },
+      payload: {
+        title: `Other incident ${randomUUID()}`,
+        type: 'fire',
+        location: { lat: 37.5, lng: -121.8 },
+      },
+    });
+    expect(otherIncidentResponse.statusCode).toBe(201);
+    const otherIncidentId = otherIncidentResponse.json<{ incident: { id: string } }>().incident.id;
+    const ownState = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/state`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(ownState.statusCode).toBe(200);
+    const otherState = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${otherIncidentId}/state`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(otherState.statusCode).toBe(403);
+
+    const otherSite = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/sites/park`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(otherSite.statusCode).toBe(404);
+    const publicSiteList = await app.inject({ method: 'GET', url: '/api/sites' });
+    expect(publicSiteList.statusCode).toBe(401);
+
+    const deniedInviteList = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${joinedBody.sessionToken}` },
+    });
+    expect(deniedInviteList.statusCode).toBe(403);
+
+    const exhaustedInvite = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { token, displayName: 'Second responder' },
+    });
+    expect(exhaustedInvite.statusCode).toBe(410);
+
+    const revoked = await app.inject({
+      method: 'DELETE',
+      url: `/api/incidents/${incident.id}/invites/${createdInvite.invite.id}`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+    });
+    expect(revoked.statusCode).toBe(200);
+    const events = await prisma!.event.findMany({
+      where: { incidentId: incident.id },
+      orderBy: { seq: 'asc' },
+    });
+    expect(events.map(({ type }) => type)).toEqual([
+      'incident.created',
+      'participant.joined',
+      'invite.created',
+      'participant.joined',
+      'invite.revoked',
+    ]);
+
+    const revocableInviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Revocation test' },
+    });
+    const revocableInvite = revocableInviteResponse.json<{
+      invite: { id: string };
+      url: string;
+    }>();
+    const revokedToken = new URL(revocableInvite.url).pathname.split('/').at(-1);
+    const revokeInvite = await app.inject({
+      method: 'DELETE',
+      url: `/api/incidents/${incident.id}/invites/${revocableInvite.invite.id}`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+    });
+    expect(revokeInvite.statusCode).toBe(200);
+    const revokedJoin = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { token: revokedToken, displayName: 'Revoked responder' },
+    });
+    expect(revokedJoin.statusCode).toBe(410);
+
+    const expiringInviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Expiry test', expiresInMin: 1 },
+    });
+    const expiringInvite = expiringInviteResponse.json<{
+      invite: { id: string };
+      url: string;
+    }>();
+    const expiredToken = new URL(expiringInvite.url).pathname.split('/').at(-1);
+    await prisma!.invite.update({
+      where: { id: expiringInvite.invite.id },
+      data: { expiresAt: BigInt(Date.now() - 1) },
+    });
+    const expiredJoin = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { token: expiredToken, displayName: 'Expired responder' },
+    });
+    expect(expiredJoin.statusCode).toBe(410);
+
+    const rateLimitIp = '192.0.2.45';
+    const rateLimitIpHash = createHmac('sha256', config.SESSION_SECRET)
+      .update(rateLimitIp)
+      .digest('hex');
+    await prisma!.joinCodeRateLimit.deleteMany({ where: { ipHash: rateLimitIpHash } });
+    try {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const invalidCode = await app.inject({
+          method: 'POST',
+          url: '/api/join',
+          remoteAddress: rateLimitIp,
+          payload: { code: 'AAAAAA', displayName: 'Unknown' },
+        });
+        expect(invalidCode.statusCode).toBe(404);
+      }
+      const lockedOut = await app.inject({
+        method: 'POST',
+        url: '/api/join',
+        remoteAddress: rateLimitIp,
+        payload: { code: 'AAAAAA', displayName: 'Unknown' },
+      });
+      expect(lockedOut.statusCode).toBe(429);
+      expect(lockedOut.headers['retry-after']).toBeTruthy();
+    } finally {
+      await prisma!.joinCodeRateLimit.deleteMany({ where: { ipHash: rateLimitIpHash } });
+    }
   });
 });

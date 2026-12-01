@@ -17,7 +17,7 @@ const deviceDescriptors = {
 
 export async function createIncidentAsOperator(
   page: Page,
-): Promise<{ incidentId: string; inviteUrl: string }> {
+): Promise<{ incidentId: string; inviteUrl: string; code: string }> {
   await page.goto('/ops');
   await page
     .getByLabel('Operator passcode')
@@ -37,8 +37,12 @@ export async function createIncidentAsOperator(
     throw new Error('Operator console navigated without an incident ID');
   }
 
-  const inviteUrl = new URL(`/j/${encodeURIComponent(incidentId)}`, page.url()).toString();
-  return { incidentId, inviteUrl };
+  await page.getByRole('button', { name: /^Invite( people)?$/ }).click();
+  await page.locator('#invite-label').fill('E2E responders');
+  await page.getByRole('button', { name: 'Create invite link' }).click();
+  const inviteUrl = await page.locator('#invite-url').inputValue();
+  const code = await page.locator('.invite-radio-code strong').innerText();
+  return { incidentId, inviteUrl, code };
 }
 
 export async function joinAs(
@@ -46,12 +50,13 @@ export async function joinAs(
   inviteUrl: string,
   options: JoinAsOptions,
 ): Promise<Page> {
-  const { name, device } = options;
+  const { name, org, device } = options;
   const context = await browser.newContext(deviceDescriptors[device]);
   const page = await context.newPage();
 
   await page.goto(inviteUrl);
   await page.getByLabel('Your name or callsign').fill(name);
+  if (org) await page.getByLabel('Organization (optional)').fill(org);
   await page.getByRole('button', { name: 'Join incident' }).click();
   await page.waitForURL(/\/i\/[^/]+$/);
   return page;
