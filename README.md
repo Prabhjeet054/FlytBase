@@ -29,7 +29,7 @@ pnpm workspace for Live Incident Response, a FlytBase hiring assignment. Outside
 ## Layout
 
 - `apps/server` — Fastify and Socket.IO
-- `apps/web` — Vite, React 18, TypeScript
+- `apps/web` — Vite, React 18, TypeScript, Tailwind, React Router, Zustand, and TanStack Query. The shell includes operator, participant, join, and lazy-loaded review views; it caches only the app shell/static assets for offline reloads and does not ask users to install an app.
 - `apps/simulator` — drone simulator and participant bots
 - `packages/shared` — types, Zod schemas, and the freshness engine (`@lir/shared`)
 - `e2e/` — Playwright, added later
