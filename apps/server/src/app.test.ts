@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { IncidentEvent } from '@lir/shared';
+import { io as connectSocket } from 'socket.io-client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from './app.js';
 import type { Config } from './config.js';
 import { EventStore } from './events/eventStore.js';
@@ -21,8 +24,10 @@ function prismaMock(query: () => Promise<unknown>): PrismaClient {
 
 describe('GET /health', () => {
   const apps: Array<{ close: () => Promise<void> }> = [];
+  const sockets: Array<{ close: () => void }> = [];
 
   afterEach(async () => {
+    sockets.splice(0).forEach((socket) => socket.close());
     await Promise.all(apps.splice(0).map((app) => app.close()));
   });
 
@@ -43,6 +48,10 @@ describe('GET /health', () => {
     expect(response.json()).toEqual({ ok: true, service: 'server', db: 'ok' });
     expect(response.headers['access-control-allow-origin']).toBe(config.PUBLIC_BASE_URL);
     expect(response.headers['access-control-allow-credentials']).toBe('true');
+    const policy = response.headers['content-security-policy'];
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain('https://tiles.openfreemap.org');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
   });
 
   it('returns 503 when the database check fails and hides other origins', async () => {
@@ -63,5 +72,131 @@ describe('GET /health', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ ok: false, service: 'server' });
     expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('requires a valid socket session and joins only its incident room', async () => {
+    const token = 'socket-session-token';
+    const otherToken = 'other-socket-session-token';
+    const incidentId = '8205bd02-634e-41de-bfc4-5a4ec8ea6a40';
+    const participantId = '35c8b329-995d-4094-bbda-ddc46d41ac34';
+    const otherIncidentId = '6f800c52-5852-4c65-99a2-1c0861e23a4c';
+    const otherParticipantId = '61a7043e-f4b4-4bd0-8d83-efc4a5fa1437';
+    const session = {
+      id: '98d4523e-01b7-40b1-bc50-93f22b0ad068',
+      incidentId,
+      participantId,
+      revokedAt: null,
+      participant: { id: participantId, leftAt: null },
+      incident: { id: incidentId, status: 'active' },
+    };
+    const otherSession = {
+      ...session,
+      id: '930e6f4a-af57-4efb-9519-77127388bcef',
+      incidentId: otherIncidentId,
+      participant: { id: otherParticipantId, leftAt: null },
+      incident: { id: otherIncidentId, status: 'active' },
+    };
+    const sessions = new Map([
+      [createHash('sha256').update(token).digest('hex'), session],
+      [createHash('sha256').update(otherToken).digest('hex'), otherSession],
+    ]);
+    const findFirst = vi.fn(async ({ where }: { where: { tokenHash: string } }) =>
+      sessions.get(where.tokenHash) ?? null,
+    );
+    const prisma = {
+      $queryRaw: async () => [{ ok: 1 }],
+      session: { findFirst },
+    } as unknown as PrismaClient;
+    const eventStore = new EventStore(prisma);
+    const { app, io } = await buildApp({
+      config,
+      prisma,
+      eventStore,
+    });
+    apps.push(app);
+    const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
+
+    const unauthorized = connectSocket(baseUrl, {
+      transports: ['websocket'],
+      reconnection: false,
+      timeout: 2_000,
+    });
+    sockets.push(unauthorized);
+    const rejection = await new Promise<Error>((resolve, reject) => {
+      unauthorized.once('connect_error', resolve);
+      unauthorized.once('connect', () => reject(new Error('Unauthenticated socket connected')));
+    });
+    expect(rejection.message).toContain('Incident session authentication required');
+
+    const authorized = connectSocket(baseUrl, {
+      auth: { token },
+      transports: ['websocket'],
+      reconnection: false,
+      timeout: 2_000,
+    });
+    sockets.push(authorized);
+    await new Promise<void>((resolve, reject) => {
+      authorized.once('connect', resolve);
+      authorized.once('connect_error', reject);
+    });
+    expect(prisma.session.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          revokedAt: null,
+        },
+        include: { participant: true, incident: true },
+      }),
+    );
+
+    const authorizedSocketId = authorized.id;
+    if (!authorizedSocketId) throw new Error('Expected the authorized socket to have an id');
+    const serverSocket = io.sockets.sockets.get(authorizedSocketId);
+    expect(serverSocket?.rooms).toContain(`incident:${incidentId}`);
+    expect(serverSocket?.rooms).not.toContain(`incident:${otherIncidentId}`);
+    authorized.emit('join-incident', otherIncidentId);
+    authorized.emit('join-room', `incident:${otherIncidentId}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(serverSocket?.rooms).not.toContain(`incident:${otherIncidentId}`);
+
+    const otherIncidentSocket = connectSocket(baseUrl, {
+      auth: { token: otherToken },
+      transports: ['websocket'],
+      reconnection: false,
+      timeout: 2_000,
+    });
+    sockets.push(otherIncidentSocket);
+    await new Promise<void>((resolve, reject) => {
+      otherIncidentSocket.once('connect', resolve);
+      otherIncidentSocket.once('connect_error', reject);
+    });
+
+    const receivedByA: IncidentEvent[] = [];
+    const receivedByB: IncidentEvent[] = [];
+    authorized.on('incident-event', (event: IncidentEvent) => receivedByA.push(event));
+    otherIncidentSocket.on('incident-event', (event: IncidentEvent) => receivedByB.push(event));
+    const eventA: IncidentEvent = {
+      seq: 1,
+      incidentId,
+      type: 'participant.updated',
+      actor: { kind: 'participant', id: participantId },
+      occurredAt: 1,
+      recordedAt: 1,
+      prevHash: '',
+      hash: 'a'.repeat(64),
+      payload: { participantId, joinMs: 120 },
+    };
+    const eventB: IncidentEvent = {
+      ...eventA,
+      incidentId: otherIncidentId,
+      actor: { kind: 'participant', id: otherParticipantId },
+      payload: { participantId: otherParticipantId, joinMs: 240 },
+    };
+    eventStore.emitter.emit('appended', eventA);
+    eventStore.emitter.emit('appended', eventB);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(receivedByA.map((event) => event.incidentId)).toEqual([incidentId]);
+    expect(receivedByB.map((event) => event.incidentId)).toEqual([otherIncidentId]);
   });
 });

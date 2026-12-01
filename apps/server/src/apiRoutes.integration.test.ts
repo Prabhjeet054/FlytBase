@@ -1,9 +1,12 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import type { BuiltApp } from './app.js';
+import { signMediaUrl } from './auth/mediaSignature.js';
 import type { Config } from './config.js';
 import { EventStore } from './events/eventStore.js';
 
@@ -426,6 +429,167 @@ describe('operator API against Postgres', () => {
       expect(lockedOut.headers['retry-after']).toBeTruthy();
     } finally {
       await prisma!.joinCodeRateLimit.deleteMany({ where: { ipHash: rateLimitIpHash } });
+    }
+  });
+
+  it('scopes drones and serves media only through session-bound signed URLs', async ({ skip }) => {
+    if (!prisma || !built) skip();
+    const { app } = built!;
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/ops/login',
+      payload: { passcode: config.OPERATOR_PASSCODE },
+    });
+    const operatorCookie = login.headers['set-cookie'];
+    if (typeof operatorCookie !== 'string') throw new Error('Expected operator session cookie');
+
+    const createIncident = async (title: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/ops/incidents',
+        headers: { cookie: operatorCookie.split(';', 1)[0] },
+        payload: { title: `${title} ${randomUUID()}`, type: 'fire', location: { lat: 1, lng: 2 } },
+      });
+      expect(response.statusCode).toBe(201);
+      return response.json<{ incident: { id: string }; ownerSessionToken: string }>();
+    };
+    const incidentA = await createIncident('Media security A');
+    const incidentB = await createIncident('Media security B');
+
+    const droneAId = randomUUID();
+    const unattachedDroneId = randomUUID();
+    const droneBId = randomUUID();
+    for (const [id, name] of [
+      [droneAId, 'Attached A'],
+      [unattachedDroneId, 'Unattached inventory'],
+      [droneBId, 'Attached B'],
+    ]) {
+      await prisma!.drone.create({
+        data: {
+          id,
+          name,
+          model: 'Simulator',
+          source: 'simulator',
+          capabilities: [],
+          status: 'available',
+          lastTelemetryAt: BigInt(Date.now()),
+        },
+      });
+    }
+    await prisma!.incidentDrone.createMany({
+      data: [
+        { incidentId: incidentA.incident.id, droneId: droneAId, attachedAt: BigInt(Date.now()) },
+        { incidentId: incidentB.incident.id, droneId: droneBId, attachedAt: BigInt(Date.now()) },
+      ],
+    });
+    const drones = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentA.incident.id}/drones`,
+      headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+    });
+    expect(drones.statusCode).toBe(200);
+    expect(drones.json().drones.map((drone: { id: string }) => drone.id)).toEqual([droneAId]);
+    const incidentState = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentA.incident.id}/state`,
+      headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+    });
+    expect(incidentState.statusCode).toBe(200);
+    expect(incidentState.body).not.toContain(unattachedDroneId);
+    const crossIncidentDrones = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentB.incident.id}/drones`,
+      headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+    });
+    expect(crossIncidentDrones.statusCode).toBe(403);
+
+    const mediaId = randomUUID();
+    const mediaPath = `media-security/${mediaId}.png`;
+    const absoluteMediaPath = resolve(config.UPLOAD_DIR, mediaPath);
+    const mediaBytes = Buffer.from('session-bound-media');
+    await mkdir(dirname(absoluteMediaPath), { recursive: true });
+    await writeFile(absoluteMediaPath, mediaBytes);
+    try {
+      await prisma!.media.create({
+        data: {
+          id: mediaId,
+          incidentId: incidentA.incident.id,
+          kind: 'photo',
+          mime: 'image/png',
+          bytes: mediaBytes.length,
+          thumbUrl: mediaPath,
+          url: mediaPath,
+          capturedAt: BigInt(Date.now()),
+        },
+      });
+      const crossIncidentMedia = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incidentA.incident.id}/media/${mediaId}`,
+        headers: { authorization: `Bearer ${incidentB.ownerSessionToken}` },
+      });
+      expect(crossIncidentMedia.statusCode).toBe(403);
+
+      const unauthorizedMedia = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incidentA.incident.id}/media/${mediaId}`,
+      });
+      expect(unauthorizedMedia.statusCode).toBe(401);
+
+      const incidentASession = await prisma!.session.findFirst({
+        where: {
+          tokenHash: createHash('sha256').update(incidentA.ownerSessionToken).digest('hex'),
+        },
+        select: { id: true },
+      });
+      if (!incidentASession) throw new Error('Expected the incident owner session to exist');
+      const expiredAt = Date.now() - 1;
+      const expiredSignature = signMediaUrl(
+        config.SESSION_SECRET,
+        incidentA.incident.id,
+        mediaId,
+        incidentASession.id,
+        'original',
+        expiredAt,
+      );
+      const expiredMedia = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incidentA.incident.id}/media/${mediaId}?session=${incidentASession.id}&variant=original&expires=${expiredAt}&signature=${expiredSignature}`,
+      });
+      expect(expiredMedia.statusCode).toBe(401);
+
+      const signedUrl = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incidentA.incident.id}/media/${mediaId}/url`,
+        headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+      });
+      expect(signedUrl.statusCode).toBe(200);
+      const servedMedia = await app.inject({
+        method: 'GET',
+        url: signedUrl.json<{ url: string }>().url,
+      });
+      expect(servedMedia.statusCode).toBe(200);
+      expect(servedMedia.body).toBe(mediaBytes.toString());
+      expect(servedMedia.headers['referrer-policy']).toBe('no-referrer');
+
+      const ended = await app.inject({
+        method: 'POST',
+        url: `/api/incidents/${incidentA.incident.id}/end`,
+        headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+      });
+      expect(ended.statusCode).toBe(200);
+      const endedMedia = await app.inject({
+        method: 'GET',
+        url: signedUrl.json<{ url: string }>().url,
+      });
+      expect(endedMedia.statusCode).toBe(410);
+      const endedIncidentState = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incidentA.incident.id}/state`,
+        headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+      });
+      expect(endedIncidentState.statusCode).toBe(410);
+    } finally {
+      await unlink(absoluteMediaPath);
     }
   });
 });

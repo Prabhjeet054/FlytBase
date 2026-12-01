@@ -1,8 +1,24 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute, resolve, sep } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import { deviceKindSchema, incidentTypeSchema, latLngSchema } from '@lir/shared';
 import { z } from 'zod';
+import {
+  extractIncidentSessionToken,
+  findSessionFromRequest,
+  requireIncidentSession,
+  requireRole,
+  resolveIncidentSession,
+} from './auth/incidentSession.js';
+import {
+  MEDIA_URL_TTL_SECONDS,
+  signMediaUrl,
+  verifyMediaUrl,
+  type MediaVariant,
+} from './auth/mediaSignature.js';
 import { checkOperatorPasscode } from './auth/operatorPasscode.js';
 import {
   OPS_SESSION_COOKIE,
@@ -68,6 +84,23 @@ const positionBodySchema = z
   })
   .strict();
 const joinMetricBodySchema = z.object({ joinMs: z.number().int().min(0).max(3_600_000) }).strict();
+const assignTeamBodySchema = z
+  .object({ team: z.string().trim().min(1).max(80).nullable() })
+  .strict();
+const mediaVariantSchema = z.enum(['original', 'thumbnail']).default('original');
+const inlineMediaMimeTypes = new Set([
+  'image/avif',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/webm',
+  'video/mp4',
+  'video/webm',
+]);
 
 const JOIN_CODE_LIMIT = 10;
 const JOIN_CODE_WINDOW_MS = 60_000;
@@ -118,70 +151,6 @@ function requireOperator(request: FastifyRequest, reply: FastifyReply, config: C
   return session;
 }
 
-async function findSession(request: FastifyRequest, prisma: PrismaClient) {
-  const authorization = request.headers.authorization;
-  const bearerToken =
-    typeof authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]+)$/.exec(authorization)?.[1] : null;
-  const cookieToken = request.headers.cookie
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${incidentSessionCookie}=`))
-    ?.slice(incidentSessionCookie.length + 1);
-  const token = bearerToken ?? cookieToken;
-  if (!token) return null;
-  return prisma.session.findFirst({
-    where: {
-      tokenHash: createHash('sha256').update(token).digest('hex'),
-      revokedAt: null,
-    },
-    include: { participant: true },
-  });
-}
-
-function presentedSessionToken(request: FastifyRequest): string | null {
-  const authorization = request.headers.authorization;
-  const bearerToken =
-    typeof authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]+)$/.exec(authorization)?.[1] : null;
-  if (bearerToken) return bearerToken;
-  return (
-    request.headers.cookie
-      ?.split(';')
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${incidentSessionCookie}=`))
-      ?.slice(incidentSessionCookie.length + 1) ?? null
-  );
-}
-
-async function findAuthenticatedParticipant(
-  request: FastifyRequest,
-  prisma: PrismaClient,
-  incidentId: string,
-) {
-  const session = await findSession(request, prisma);
-  if (!session || session.incidentId !== incidentId || session.participant.leftAt !== null) {
-    return null;
-  }
-  return session.participant;
-}
-
-async function requireIncidentSession(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  prisma: PrismaClient,
-  incidentId: string,
-) {
-  const session = await findSession(request, prisma);
-  if (!session || session.participant.leftAt !== null) {
-    reply.code(401).send({ message: 'Incident participant authentication required.' });
-    return null;
-  }
-  if (session.incidentId !== incidentId) {
-    reply.code(403).send({ message: 'This session cannot access another incident.' });
-    return null;
-  }
-  return session;
-}
-
 function jsonRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
@@ -191,24 +160,6 @@ function setIncidentSessionCookies(reply: FastifyReply, incidentId: string, toke
   const cookie = (path: string) =>
     `${incidentSessionCookie}=${token}; Path=${path}; HttpOnly; Secure; SameSite=Lax`;
   reply.header('set-cookie', [cookie(`/i/${incidentId}`), cookie(`/api/incidents/${incidentId}`)]);
-}
-
-async function requireInviteManager(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  prisma: PrismaClient,
-  incidentId: string,
-) {
-  const participant = await findAuthenticatedParticipant(request, prisma, incidentId);
-  if (!participant) {
-    reply.code(401).send({ message: 'Incident participant authentication required.' });
-    return null;
-  }
-  if (participant.role !== 'owner' && participant.role !== 'commander') {
-    reply.code(403).send({ message: 'Only incident owners and commanders can manage invites.' });
-    return null;
-  }
-  return participant;
 }
 
 async function recordJoinCodeAttempt(prisma: PrismaClient, ipHash: string, now: number) {
@@ -407,86 +358,85 @@ export function registerApiRoutes(
     return { incident: toIncident(incident), serverTime: Date.now() };
   });
 
-  app.get<{ Params: { id: string } }>('/api/incidents/:id/invites', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    if (!(await requireInviteManager(request, reply, prisma, id))) return reply;
-    const invites = await prisma.invite.findMany({
-      where: { incidentId: id },
-      orderBy: { createdAt: 'desc' },
-    });
-    return { invites: invites.map(publicInvite), serverTime: Date.now() };
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/invites', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    handler: async (request, reply) => {
+      const { id } = request.params;
+      const invites = await prisma.invite.findMany({
+        where: { incidentId: id },
+        orderBy: { createdAt: 'desc' },
+      });
+      return { invites: invites.map(publicInvite), serverTime: Date.now() };
+    },
   });
 
-  app.post<{ Params: { id: string } }>('/api/incidents/:id/invites', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    const manager = await requireInviteManager(request, reply, prisma, id);
-    if (!manager) return reply;
-    const incident = await findIncident(prisma, id);
-    if (!incident) return reply.code(404).send({ message: 'Incident not found.' });
-    if (incident.status !== 'active') {
-      return reply.code(409).send({ message: 'Invites cannot be created for an ended incident.' });
-    }
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/invites', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    handler: async (request, reply) => {
+      const { id } = request.params;
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const manager = authorization.participant;
+      const incident = authorization.incident;
+      if (incident.status !== 'active') {
+        return reply
+          .code(409)
+          .send({ message: 'Invites cannot be created for an ended incident.' });
+      }
 
-    const parsed = createInviteBodySchema.safeParse(request.body ?? {});
-    if (!parsed.success) {
-      return reply.code(400).send({ message: 'Provide valid invite settings.' });
-    }
-    const input = parsed.data;
-    const token = randomBytes(32).toString('base64url');
-    const code = Array.from(
-      randomBytes(6),
-      (byte) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[byte & 31],
-    ).join('');
-    const now = Date.now();
-    const inviteId = randomUUID();
-    const invite = await prisma.invite.create({
-      data: {
-        id: inviteId,
-        incidentId: id,
-        tokenHash: createHash('sha256').update(token).digest('hex'),
-        codeHash: hashJoinCode(config.SESSION_SECRET, code),
-        label: input.label ?? 'Incident invite',
-        defaultRole: input.defaultRole,
+      const parsed = createInviteBodySchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ message: 'Provide valid invite settings.' });
+      }
+      const input = parsed.data;
+      const token = randomBytes(32).toString('base64url');
+      const code = Array.from(
+        randomBytes(6),
+        (byte) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[byte & 31],
+      ).join('');
+      const now = Date.now();
+      const inviteId = randomUUID();
+      const invite = await prisma.invite.create({
+        data: {
+          id: inviteId,
+          incidentId: id,
+          tokenHash: createHash('sha256').update(token).digest('hex'),
+          codeHash: hashJoinCode(config.SESSION_SECRET, code),
+          label: input.label ?? 'Incident invite',
+          defaultRole: input.defaultRole,
+          createdBy: manager.id,
+          createdAt: BigInt(now),
+          expiresAt:
+            input.expiresInMin === undefined ? null : BigInt(now + input.expiresInMin * 60_000),
+          maxUses: input.maxUses ?? null,
+        },
+      });
+      await eventStore.append(id, 'invite.created', { kind: 'participant', id: manager.id }, now, {
+        inviteId,
+        role: input.defaultRole,
         createdBy: manager.id,
-        createdAt: BigInt(now),
-        expiresAt:
-          input.expiresInMin === undefined ? null : BigInt(now + input.expiresInMin * 60_000),
-        maxUses: input.maxUses ?? null,
-      },
-    });
-    await eventStore.append(id, 'invite.created', { kind: 'participant', id: manager.id }, now, {
-      inviteId,
-      role: input.defaultRole,
-      createdBy: manager.id,
-    });
+      });
 
-    return reply.code(201).send({
-      invite: publicInvite(invite),
-      url: new URL(`/j/${token}`, config.PUBLIC_BASE_URL).toString(),
-      code,
-      codeUrl: new URL('/code', config.PUBLIC_BASE_URL).toString(),
-      serverTime: Date.now(),
-    });
+      return reply.code(201).send({
+        invite: publicInvite(invite),
+        url: new URL(`/j/${token}`, config.PUBLIC_BASE_URL).toString(),
+        code,
+        codeUrl: new URL('/code', config.PUBLIC_BASE_URL).toString(),
+        serverTime: Date.now(),
+      });
+    },
   });
 
-  app.delete<{ Params: { id: string; inviteId: string } }>(
-    '/api/incidents/:id/invites/:inviteId',
-    async (request, reply) => {
+  app.delete<{ Params: { id: string; inviteId: string } }>('/api/incidents/:id/invites/:inviteId', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    handler: async (request, reply) => {
       const { id, inviteId } = request.params;
-      if (
-        !z.string().uuid().safeParse(id).success ||
-        !z.string().uuid().safeParse(inviteId).success
-      ) {
+      if (!z.string().uuid().safeParse(inviteId).success) {
         return reply.code(404).send({ message: 'Invite not found.' });
       }
-      const manager = await requireInviteManager(request, reply, prisma, id);
-      if (!manager) return reply;
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const manager = authorization.participant;
       const existing = await prisma.invite.findFirst({ where: { id: inviteId, incidentId: id } });
       if (!existing) return reply.code(404).send({ message: 'Invite not found.' });
       if (existing.revokedAt !== null) return { revoked: true };
@@ -505,7 +455,235 @@ export function registerApiRoutes(
       );
       return { revoked: true };
     },
+  });
+
+  app.get<{ Params: { id: string; mediaId: string } }>('/api/incidents/:id/media/:mediaId/url', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const { id, mediaId } = request.params;
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      if (!z.string().uuid().safeParse(mediaId).success) {
+        return reply.code(404).send({ message: 'Media not found.' });
+      }
+      const media = await prisma.media.findFirst({
+        where: { id: mediaId, incidentId: id },
+        select: { id: true },
+      });
+      if (!media) return reply.code(404).send({ message: 'Media not found.' });
+
+      const query = request.query as { variant?: unknown };
+      const parsedVariant = mediaVariantSchema.safeParse(query.variant ?? 'original');
+      if (!parsedVariant.success) {
+        return reply.code(400).send({ message: 'Provide a valid media variant.' });
+      }
+      const variant: MediaVariant = parsedVariant.data;
+      const expiresAt = Date.now() + MEDIA_URL_TTL_SECONDS * 1000;
+      const signature = signMediaUrl(
+        config.SESSION_SECRET,
+        id,
+        mediaId,
+        authorization.sessionId,
+        variant,
+        expiresAt,
+      );
+      const params = new URLSearchParams({
+        session: authorization.sessionId,
+        variant,
+        expires: String(expiresAt),
+        signature,
+      });
+      return {
+        url: `/api/incidents/${id}/media/${mediaId}?${params.toString()}`,
+        expiresAt,
+      };
+    },
+  });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/end', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const endedAt = Date.now();
+      await eventStore.append(
+        authorization.incident.id,
+        'incident.ended',
+        { kind: 'participant', id: authorization.participant.id },
+        endedAt,
+        { endedAt },
+      );
+      return {
+        incident: { ...toIncident(authorization.incident), status: 'ended', endedAt },
+      };
+    },
+  });
+
+  app.patch<{ Params: { id: string; participantId: string } }>(
+    '/api/incidents/:id/participants/:participantId/team',
+    {
+      preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+      handler: async (request, reply) => {
+        const { id, participantId } = request.params;
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        if (!z.string().uuid().safeParse(participantId).success) {
+          return reply.code(404).send({ message: 'Participant not found.' });
+        }
+        const parsed = assignTeamBodySchema.safeParse(request.body);
+        if (!parsed.success) return reply.code(400).send({ message: 'Provide a valid team.' });
+        const participant = await prisma.participant.findFirst({
+          where: { id: participantId, incidentId: id, leftAt: null },
+        });
+        if (!participant) return reply.code(404).send({ message: 'Participant not found.' });
+        const updated = await prisma.participant.update({
+          where: { id: participantId },
+          data: { team: parsed.data.team },
+        });
+        await eventStore.append(
+          id,
+          'participant.updated',
+          { kind: 'participant', id: authorization.participant.id },
+          Date.now(),
+          { participantId, team: parsed.data.team },
+        );
+        return {
+          participant: {
+            id: updated.id,
+            team: updated.team,
+          },
+        };
+      },
+    },
   );
+
+  app.delete<{ Params: { id: string; participantId: string } }>(
+    '/api/incidents/:id/participants/:participantId',
+    {
+      preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+      handler: async (request, reply) => {
+        const { id, participantId } = request.params;
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        if (!z.string().uuid().safeParse(participantId).success) {
+          return reply.code(404).send({ message: 'Participant not found.' });
+        }
+        const participant = await prisma.participant.findFirst({
+          where: { id: participantId, incidentId: id, leftAt: null },
+        });
+        if (!participant) return reply.code(404).send({ message: 'Participant not found.' });
+        if (participant.role === 'owner') {
+          return reply.code(409).send({ message: 'The incident owner cannot be removed.' });
+        }
+        const leftAt = Date.now();
+        await prisma.$transaction([
+          prisma.participant.update({
+            where: { id: participantId },
+            data: { leftAt: BigInt(leftAt) },
+          }),
+          prisma.session.updateMany({
+            where: { incidentId: id, participantId, revokedAt: null },
+            data: { revokedAt: BigInt(leftAt) },
+          }),
+        ]);
+        await eventStore.append(
+          id,
+          'participant.left',
+          { kind: 'participant', id: authorization.participant.id },
+          leftAt,
+          { participantId, leftAt },
+        );
+        return { removed: true };
+      },
+    },
+  );
+
+  app.get<{ Params: { id: string; mediaId: string } }>('/api/incidents/:id/media/:mediaId', {
+    preHandler: async (request, reply) => {
+      const { id, mediaId } = request.params;
+      if (
+        !z.string().uuid().safeParse(id).success ||
+        !z.string().uuid().safeParse(mediaId).success
+      ) {
+        return reply.code(404).send({ message: 'Media not found.' });
+      }
+      const query = request.query as {
+        variant?: unknown;
+        expires?: unknown;
+        session?: unknown;
+        signature?: unknown;
+      };
+      const parsedVariant = mediaVariantSchema.safeParse(query.variant ?? 'original');
+      const expiresAt =
+        typeof query.expires === 'string' && /^\d+$/.test(query.expires)
+          ? Number(query.expires)
+          : Number.NaN;
+      if (
+        parsedVariant.success &&
+        typeof query.session === 'string' &&
+        z.string().uuid().safeParse(query.session).success &&
+        typeof query.signature === 'string' &&
+        verifyMediaUrl(
+          config.SESSION_SECRET,
+          id,
+          mediaId,
+          query.session,
+          parsedVariant.data,
+          expiresAt,
+          query.signature,
+        )
+      ) {
+        const session = await prisma.session.findFirst({
+          where: { id: query.session, incidentId: id, revokedAt: null },
+          include: { participant: true, incident: true },
+        });
+        if (!session || session.participant.leftAt !== null) {
+          return reply.code(401).send({ message: 'Incident participant authentication required.' });
+        }
+        if (session.incident.status !== 'active') {
+          return reply.code(410).send({ message: 'This incident has ended.' });
+        }
+        reply.header('cache-control', 'private, no-store');
+        reply.header('vary', 'cookie, authorization');
+        reply.header('referrer-policy', 'no-referrer');
+        return;
+      }
+
+      const sessionResult = await resolveIncidentSession(request, 'id', prisma);
+      if ('statusCode' in sessionResult) {
+        return reply.code(sessionResult.statusCode).send({ message: sessionResult.message });
+      }
+      request.incidentSession = sessionResult.authorization;
+      reply.header('cache-control', 'private, no-store');
+      reply.header('vary', 'cookie, authorization');
+    },
+    handler: async (request, reply) => {
+      const { id, mediaId } = request.params;
+      const query = request.query as { variant?: unknown };
+      const parsedVariant = mediaVariantSchema.safeParse(query.variant ?? 'original');
+      if (!parsedVariant.success) {
+        return reply.code(400).send({ message: 'Provide a valid media variant.' });
+      }
+      const media = await prisma.media.findFirst({
+        where: { id: mediaId, incidentId: id },
+      });
+      if (!media) return reply.code(404).send({ message: 'Media not found.' });
+      if (!inlineMediaMimeTypes.has(media.mime.toLowerCase())) {
+        return reply.code(415).send({ message: 'This media type cannot be served inline.' });
+      }
+
+      const storedPath = parsedVariant.data === 'thumbnail' ? media.thumbUrl : media.url;
+      const file = await resolveStoredMediaPath(config.UPLOAD_DIR, storedPath);
+      if (!file) return reply.code(404).send({ message: 'Media not found.' });
+
+      reply
+        .type(media.mime)
+        .header('content-length', file.size)
+        .header('content-disposition', `inline; filename="${media.id}"`)
+        .header('x-content-type-options', 'nosniff');
+      return reply.send(createReadStream(file.path));
+    },
+  });
 
   app.post('/api/join/preview', async (request, reply) => {
     const parsed = joinPreviewBodySchema.safeParse(request.body);
@@ -533,7 +711,7 @@ export function registerApiRoutes(
     if (!incident || incident.status !== 'active') {
       return reply.code(410).send({ message: 'This incident is no longer active.' });
     }
-    const session = await findSession(request, prisma);
+    const session = await findSessionFromRequest(request, prisma);
     const canRejoin = session?.incidentId === incident.id && session.participant.leftAt === null;
     if (
       !canRejoin &&
@@ -574,7 +752,7 @@ export function registerApiRoutes(
       lookup = { tokenHash: createHash('sha256').update(input.token!).digest('hex') };
     }
 
-    const priorToken = presentedSessionToken(request);
+    const priorToken = extractIncidentSessionToken(request);
     const priorTokenHash = priorToken
       ? createHash('sha256').update(priorToken).digest('hex')
       : null;
@@ -686,125 +864,149 @@ export function registerApiRoutes(
     });
   });
 
-  app.get<{ Params: { id: string } }>('/api/incidents/:id', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    if (!(await requireIncidentSession(request, reply, prisma, id))) return reply;
-    const incident = await findIncident(prisma, id);
-    if (!incident) return reply.code(404).send({ message: 'Incident not found.' });
-    return { incident: toIncident(incident), serverTime: Date.now() };
+  app.get<{ Params: { id: string } }>('/api/incidents/:id', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      return { incident: toIncident(authorization.incident), serverTime: Date.now() };
+    },
   });
 
-  app.get<{ Params: { id: string } }>('/api/incidents/:id/state', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    const session = await requireIncidentSession(request, reply, prisma, id);
-    if (!session) return reply;
-    const incident = await findIncident(prisma, id);
-    if (!incident) return reply.code(404).send({ message: 'Incident not found.' });
-    const [participants, participantEvents, positionEvents] = await Promise.all([
-      prisma.participant.findMany({
-        where: { incidentId: id, leftAt: null },
-        orderBy: { joinedAt: 'asc' },
-      }),
-      prisma.event.findMany({
-        where: { incidentId: id, type: 'participant.updated' },
-        orderBy: { seq: 'asc' },
-      }),
-      prisma.event.findMany({
-        where: { incidentId: id, type: 'position.sampled' },
-        orderBy: { seq: 'desc' },
-        take: 500,
-      }),
-    ]);
-    const joinTimes = new Map<string, number>();
-    for (const event of participantEvents) {
-      const payload = jsonRecord(event.payload);
-      if (typeof payload?.participantId === 'string' && typeof payload.joinMs === 'number') {
-        joinTimes.set(payload.participantId, payload.joinMs);
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/state', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const { id } = request.params;
+      const [participants, participantEvents, positionEvents] = await Promise.all([
+        prisma.participant.findMany({
+          where: { incidentId: id, leftAt: null },
+          orderBy: { joinedAt: 'asc' },
+        }),
+        prisma.event.findMany({
+          where: { incidentId: id, type: 'participant.updated' },
+          orderBy: { seq: 'asc' },
+        }),
+        prisma.event.findMany({
+          where: { incidentId: id, type: 'position.sampled' },
+          orderBy: { seq: 'desc' },
+          take: 500,
+        }),
+      ]);
+      const joinTimes = new Map<string, number>();
+      for (const event of participantEvents) {
+        const payload = jsonRecord(event.payload);
+        if (typeof payload?.participantId === 'string' && typeof payload.joinMs === 'number') {
+          joinTimes.set(payload.participantId, payload.joinMs);
+        }
       }
-    }
-    const positions = new Map<string, { lat: number; lng: number; source: 'gps' | 'manual' }>();
-    for (const event of positionEvents) {
-      const payload = jsonRecord(event.payload);
-      if (
-        typeof payload?.participantId === 'string' &&
-        typeof payload.lat === 'number' &&
-        typeof payload.lng === 'number' &&
-        !positions.has(payload.participantId)
-      ) {
-        positions.set(payload.participantId, {
-          lat: payload.lat,
-          lng: payload.lng,
-          source: payload.source === 'manual' ? 'manual' : 'gps',
-        });
+      const positions = new Map<string, { lat: number; lng: number; source: 'gps' | 'manual' }>();
+      for (const event of positionEvents) {
+        const payload = jsonRecord(event.payload);
+        if (
+          typeof payload?.participantId === 'string' &&
+          typeof payload.lat === 'number' &&
+          typeof payload.lng === 'number' &&
+          !positions.has(payload.participantId)
+        ) {
+          positions.set(payload.participantId, {
+            lat: payload.lat,
+            lng: payload.lng,
+            source: payload.source === 'manual' ? 'manual' : 'gps',
+          });
+        }
       }
-    }
-    return {
-      incident: toIncident(incident),
-      participants: participants.map((participant) => ({
-        id: participant.id,
-        displayName: participant.displayName,
-        organization: participant.organization,
-        role: participant.role,
-        ...(participant.team ? { team: participant.team } : {}),
-        joinedAt: Number(participant.joinedAt),
-        joinMs: joinTimes.get(participant.id) ?? null,
-        position: positions.get(participant.id) ?? null,
-        isSelf: participant.id === session.participantId,
-      })),
-      serverTime: Date.now(),
-    };
+      return {
+        incident: toIncident(authorization.incident),
+        participants: participants.map((participant) => ({
+          id: participant.id,
+          displayName: participant.displayName,
+          organization: participant.organization,
+          role: participant.role,
+          ...(participant.team ? { team: participant.team } : {}),
+          joinedAt: Number(participant.joinedAt),
+          joinMs: joinTimes.get(participant.id) ?? null,
+          position: positions.get(participant.id) ?? null,
+          isSelf: participant.id === authorization.participant.id,
+        })),
+        serverTime: Date.now(),
+      };
+    },
   });
 
-  app.post<{ Params: { id: string } }>('/api/incidents/:id/join-metric', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    const session = await requireIncidentSession(request, reply, prisma, id);
-    if (!session) return reply;
-    const parsed = joinMetricBodySchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ message: 'Provide a valid join time.' });
-    const now = Date.now();
-    await eventStore.append(
-      id,
-      'participant.updated',
-      { kind: 'participant', id: session.participant.id },
-      now,
-      { participantId: session.participant.id, joinMs: parsed.data.joinMs },
-    );
-    return { recorded: true };
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/drones', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const { id } = request.params;
+      if (!request.incidentSession) {
+        return reply.code(401).send({ message: 'Incident session required.' });
+      }
+      const assignments = await prisma.incidentDrone.findMany({
+        where: { incidentId: id, detachedAt: null },
+        include: { drone: true },
+        orderBy: { attachedAt: 'asc' },
+      });
+      return {
+        drones: assignments.map(({ drone, attachedAt }) => ({
+          id: drone.id,
+          name: drone.name,
+          model: drone.model,
+          source: drone.source,
+          capabilities: drone.capabilities,
+          status: drone.status,
+          lastTelemetryAt: Number(drone.lastTelemetryAt),
+          attachedAt: Number(attachedAt),
+        })),
+        serverTime: Date.now(),
+      };
+    },
   });
 
-  app.post<{ Params: { id: string } }>('/api/incidents/:id/positions', async (request, reply) => {
-    const { id } = request.params;
-    if (!z.string().uuid().safeParse(id).success) {
-      return reply.code(404).send({ message: 'Incident not found.' });
-    }
-    const session = await requireIncidentSession(request, reply, prisma, id);
-    if (!session) return reply;
-    const parsed = positionBodySchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ message: 'Provide valid location data.' });
-    const now = Date.now();
-    const result = await recordPosition(prisma, eventStore, {
-      incidentId: id,
-      subjectKind: 'participant',
-      subjectId: session.participant.id,
-      lat: parsed.data.lat,
-      lng: parsed.data.lng,
-      ...(parsed.data.accuracyM !== undefined ? { accuracy: parsed.data.accuracyM } : {}),
-      source: parsed.data.source,
-      capturedAt: parsed.data.capturedAt ?? now,
-      receivedAt: now,
-      actor: { kind: 'participant', id: session.participant.id },
-      occurredAt: now,
-    });
-    return { sampleId: result.sampleId, recorded: true };
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/join-metric', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const { id } = request.params;
+      const parsed = joinMetricBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ message: 'Provide a valid join time.' });
+      const now = Date.now();
+      await eventStore.append(
+        id,
+        'participant.updated',
+        { kind: 'participant', id: authorization.participant.id },
+        now,
+        { participantId: authorization.participant.id, joinMs: parsed.data.joinMs },
+      );
+      return { recorded: true };
+    },
+  });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/positions', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const { id } = request.params;
+      const parsed = positionBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ message: 'Provide valid location data.' });
+      const now = Date.now();
+      const result = await recordPosition(prisma, eventStore, {
+        incidentId: id,
+        subjectKind: 'participant',
+        subjectId: authorization.participant.id,
+        lat: parsed.data.lat,
+        lng: parsed.data.lng,
+        ...(parsed.data.accuracyM !== undefined ? { accuracy: parsed.data.accuracyM } : {}),
+        source: parsed.data.source,
+        capturedAt: parsed.data.capturedAt ?? now,
+        receivedAt: now,
+        actor: { kind: 'participant', id: authorization.participant.id },
+        occurredAt: now,
+      });
+      return { sampleId: result.sampleId, recorded: true };
+    },
   });
 
   app.get('/api/sites', async (request, reply) => {
@@ -820,28 +1022,57 @@ export function registerApiRoutes(
     return reply.type('application/geo+json').send(site);
   });
 
-  app.get<{ Params: { id: string; siteId: string } }>(
-    '/api/incidents/:id/sites/:siteId',
-    async (request, reply) => {
+  app.get<{ Params: { id: string; siteId: string } }>('/api/incidents/:id/sites/:siteId', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
       const { id, siteId } = request.params;
-      if (!z.string().uuid().safeParse(id).success) {
-        return reply.code(404).send({ message: 'Incident not found.' });
-      }
-      if (!(await findAuthenticatedParticipant(request, prisma, id))) {
-        return reply.code(401).send({ message: 'Incident participant authentication required.' });
-      }
-      const incident = await findIncident(prisma, id);
-      if (!incident || incident.siteId !== siteId) {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      if (authorization.incident.siteId !== siteId) {
         return reply.code(404).send({ message: 'Site not found for this incident.' });
       }
       const site = getSite(siteId);
       if (!site) return reply.code(404).send({ message: 'Site not found.' });
       return reply.type('application/geo+json').send(site);
     },
-  );
+  });
 }
 
 async function findIncident(prisma: PrismaClient, id: string): Promise<IncidentRow | null> {
   if (!z.string().uuid().safeParse(id).success) return null;
   return prisma.incident.findUnique({ where: { id } });
+}
+
+async function resolveStoredMediaPath(
+  uploadDir: string,
+  storedPath: string,
+): Promise<{ path: string; size: number } | null> {
+  const relativePath = storedPath.replace(/^\/+/, '');
+  if (
+    relativePath.length === 0 ||
+    isAbsolute(relativePath) ||
+    /^[a-z][a-z\d+.-]*:/i.test(storedPath) ||
+    relativePath.includes('\\') ||
+    relativePath.split('/').some((segment) => segment === '..' || segment === '.')
+  ) {
+    return null;
+  }
+
+  try {
+    const root = await realpath(resolve(uploadDir));
+    const candidate = resolve(root, relativePath);
+    if (!candidate.startsWith(`${root}${sep}`)) return null;
+    const filePath = await realpath(candidate);
+    if (!filePath.startsWith(`${root}${sep}`)) return null;
+    const fileInfo = await stat(filePath);
+    if (!fileInfo.isFile()) return null;
+    return { path: filePath, size: fileInfo.size };
+  } catch (error) {
+    if (isFileSystemError(error, 'ENOENT') || isFileSystemError(error, 'ENOTDIR')) return null;
+    throw error;
+  }
+}
+
+function isFileSystemError(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }

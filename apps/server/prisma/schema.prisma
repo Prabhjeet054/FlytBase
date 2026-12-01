@@ -23,7 +23,7 @@ model Incident {
   participants    Participant[]
   invites         Invite[]
   sessions        Session[]
-  drones          Drone[]
+  incidentDrones  IncidentDrone[]
   annotations     Annotation[]
   messages        Message[]
   receipts        Receipt[]
@@ -87,16 +87,24 @@ model Session {
   createdAt     BigInt
   revokedAt     BigInt?
 
-  incident    Incident    @relation(fields: [incidentId], references: [id])
-  participant Participant @relation(fields: [participantId], references: [id])
+  incident       Incident                @relation(fields: [incidentId], references: [id])
+  participant    Participant             @relation(fields: [participantId], references: [id])
+  writeRateLimit IncidentWriteRateLimit?
 
   @@index([incidentId])
   @@index([participantId])
 }
 
+model IncidentWriteRateLimit {
+  sessionId       String @id @db.Uuid
+  windowStartedAt BigInt
+  attempts        Int
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
 model Drone {
   id              String   @id @db.Uuid
-  incidentId      String   @db.Uuid
   name            String
   model           String
   source          String
@@ -104,9 +112,21 @@ model Drone {
   status          String
   lastTelemetryAt BigInt
 
-  incident Incident @relation(fields: [incidentId], references: [id])
+  incidentDrones IncidentDrone[]
+}
 
-  @@index([incidentId])
+model IncidentDrone {
+  incidentId String  @db.Uuid
+  droneId    String  @db.Uuid
+  attachedAt BigInt
+  detachedAt BigInt?
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+  drone    Drone    @relation(fields: [droneId], references: [id])
+
+  @@id([incidentId, droneId])
+  @@index([incidentId, detachedAt])
+  @@index([droneId])
 }
 
 model Annotation {

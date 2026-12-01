@@ -4,11 +4,13 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import {
   ApiError,
   getIncidentSessionToken,
+  getIncidentDrones,
   getIncidentState,
   getOperatorIncident,
   getParticipantIncident,
   recordParticipantJoinTime,
   reportParticipantPosition,
+  type IncidentDrone,
   type IncidentStateParticipant,
 } from '../api';
 import { useLayoutMode } from '../hooks/useLayoutMode';
@@ -53,11 +55,6 @@ const people = [
     state: 'live' as const,
     color: 'blue',
   },
-];
-
-const drones = [
-  { name: 'UAV 02', detail: 'North ridge · 84% battery', state: 'live' as const },
-  { name: 'UAV 01', detail: 'West trail · 52% battery', state: 'delayed' as const },
 ];
 
 const feedItems = [
@@ -229,31 +226,36 @@ function PeoplePanel({ participants }: { participants?: IncidentStateParticipant
   );
 }
 
-function DronesPanel() {
+function DronesPanel({ drones }: { drones: IncidentDrone[] }) {
   return (
     <section className="panel-section drones-panel">
       <div className="panel-section-heading">
         <div>
           <h2>Aircraft</h2>
-          <span className="panel-subtitle">2 in this incident</span>
+          <span className="panel-subtitle">{drones.length} attached to this incident</span>
         </div>
         <span className="aircraft-count">
-          <Icon name="drone" size={14} /> 02
+          <Icon name="drone" size={14} /> {String(drones.length).padStart(2, '0')}
         </span>
       </div>
       <div className="drone-list">
-        {drones.map((drone) => (
-          <div className="drone-row" key={drone.name}>
-            <span className="drone-icon-box">
-              <Icon name="drone" size={18} />
-            </span>
-            <span className="drone-copy">
-              <strong>{drone.name}</strong>
-              <small>{drone.detail}</small>
-            </span>
-            <FreshnessBadge state={drone.state} />
-          </div>
-        ))}
+        {drones.length === 0 ? (
+          <p className="panel-empty-state">No drones attached to this incident.</p>
+        ) : (
+          drones.map((drone) => (
+            <div className="drone-row" key={drone.id}>
+              <span className="drone-icon-box">
+                <Icon name="drone" size={18} />
+              </span>
+              <span className="drone-copy">
+                <strong>{drone.name}</strong>
+                <small>
+                  {drone.model} · {drone.status}
+                </small>
+              </span>
+            </div>
+          ))
+        )}
       </div>
     </section>
   );
@@ -339,12 +341,14 @@ function MessagesPanel() {
 function MobileContent({
   tab,
   participants,
+  drones,
 }: {
   tab: WorkspaceTab;
   participants?: IncidentStateParticipant[];
+  drones: IncidentDrone[];
 }) {
   if (tab === 'People') return <PeoplePanel participants={participants} />;
-  if (tab === 'Drones') return <DronesPanel />;
+  if (tab === 'Drones') return <DronesPanel drones={drones} />;
   if (tab === 'Messages') return <MessagesPanel />;
   return <FeedPanel />;
 }
@@ -396,6 +400,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const stateQuery = useQuery({
     queryKey: ['incident-state', incidentId],
     queryFn: () => getIncidentState(incidentId, incidentSessionToken!),
+    enabled: Boolean(incidentId && incidentSessionToken),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  const dronesQuery = useQuery({
+    queryKey: ['incident-drones', incidentId],
+    queryFn: () => getIncidentDrones(incidentId, incidentSessionToken!),
     enabled: Boolean(incidentId && incidentSessionToken),
     refetchInterval: 10_000,
     retry: false,
@@ -622,7 +633,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
           <PeoplePanel participants={stateQuery.data?.participants} />
           <PanelDivider />
-          <DronesPanel />
+          <DronesPanel drones={dronesQuery.data?.drones ?? []} />
           <div className="left-panel-bottom">
             <span className="privacy-lock">
               <Icon name="shield" size={14} /> Incident-only access
@@ -803,7 +814,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </button>
             </div>
             <div className="sheet-content">
-              <MobileContent tab={activeTab} participants={stateQuery.data?.participants} />
+              <MobileContent
+                tab={activeTab}
+                participants={stateQuery.data?.participants}
+                drones={dronesQuery.data?.drones ?? []}
+              />
             </div>
           </section>
           <div className="share-fab-wrap">

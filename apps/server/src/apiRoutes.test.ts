@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,7 @@ const config: Config = {
 const createdAt = BigInt(Date.now());
 const incidentId = randomUUID();
 const ownerParticipantId = randomUUID();
+const assignedParticipantId = '98d4523e-01b7-40b1-bc50-93f22b0ad068';
 const incidentRow = {
   id: incidentId,
   title: 'Chemical storage fire',
@@ -33,12 +35,29 @@ const incidentRow = {
   siteId: 'chemical-site',
 };
 
+type TestSession = {
+  id: string;
+  incidentId: string;
+  revokedAt: null;
+  participant: { id: string; role: string; leftAt: bigint | null };
+  incident: typeof incidentRow;
+};
+
 const apps: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function createTestApp(queryRaw?: (...args: unknown[]) => Promise<unknown[]>) {
+function createTestApp(
+  queryRaw?: (...args: unknown[]) => Promise<unknown[]>,
+  sessionRecord: TestSession | null = {
+    id: 'session-id',
+    incidentId,
+    revokedAt: null,
+    participant: { id: ownerParticipantId, role: 'owner', leftAt: null },
+    incident: incidentRow,
+  },
+) {
   const tx = {
     incident: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -54,8 +73,20 @@ function createTestApp(queryRaw?: (...args: unknown[]) => Promise<unknown[]>) {
     participant: { create: vi.fn(async () => ({})) },
     session: { create: vi.fn(async () => ({})) },
   };
+  const targetParticipant = {
+    id: assignedParticipantId,
+    incidentId,
+    displayName: 'Field responder',
+    organization: 'Fire',
+    role: 'field',
+    team: null,
+    joinedAt: BigInt(Date.now()),
+    leftAt: null,
+    deviceKind: 'phone',
+    lastSeenAt: BigInt(Date.now()),
+  };
   const prisma = {
-    $queryRaw: vi.fn(queryRaw ?? (async () => [{ ok: 1 }])),
+    $queryRaw: vi.fn(queryRaw ?? (async () => [{ attempts: 1 }])),
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) =>
       callback(tx),
     ),
@@ -64,11 +95,16 @@ function createTestApp(queryRaw?: (...args: unknown[]) => Promise<unknown[]>) {
       findUnique: vi.fn(async () => incidentRow),
     },
     invite: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data) },
-    session: {
-      findFirst: vi.fn(async () => ({
-        incidentId,
-        participant: { id: ownerParticipantId, role: 'owner', leftAt: null },
+    participant: {
+      findFirst: vi.fn(async () => targetParticipant),
+      update: vi.fn(async ({ data }: { data: { team: string | null } }) => ({
+        ...targetParticipant,
+        team: data.team,
       })),
+    },
+    session: {
+      findFirst: vi.fn(async () => sessionRecord),
+      updateMany: vi.fn(async () => ({ count: 1 })),
     },
   } as unknown as PrismaClient;
   const append = vi.fn(async (incidentId: string, type: string) => {
@@ -78,7 +114,7 @@ function createTestApp(queryRaw?: (...args: unknown[]) => Promise<unknown[]>) {
   const built = buildApp({
     config,
     prisma,
-    eventStore: { append } as unknown as EventStore,
+    eventStore: { append, emitter: new EventEmitter() } as unknown as EventStore,
   });
   return { built, prisma, tx, append };
 }
@@ -95,6 +131,172 @@ async function login(app: Awaited<ReturnType<typeof buildApp>>['app']): Promise<
 }
 
 describe('operator and site API', () => {
+  it('authenticates incident routes from bearer or cookie tokens and checks session scope', async () => {
+    const { built, prisma } = createTestApp();
+    const { app } = await built;
+    apps.push(app);
+
+    const bearer = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentId}`,
+      headers: { authorization: 'Bearer owner-session-token' },
+    });
+    expect(bearer.statusCode).toBe(200);
+    expect(prisma.session.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ revokedAt: null, tokenHash: expect.any(String) }),
+        include: { participant: true, incident: true },
+      }),
+    );
+
+    const cookie = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentId}`,
+      headers: { cookie: 'incident_session=owner-session-token' },
+    });
+    expect(cookie.statusCode).toBe(200);
+
+    const crossIncident = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${randomUUID()}/state`,
+      headers: { authorization: 'Bearer owner-session-token' },
+    });
+    expect(crossIncident.statusCode).toBe(403);
+  });
+
+  const invalidSessionCases: Array<{
+    label: string;
+    session: TestSession | null;
+    statusCode: number;
+  }> = [
+    { label: 'revoked session', session: null, statusCode: 401 },
+    {
+      label: 'removed participant',
+      session: {
+        id: 'session-id',
+        incidentId,
+        revokedAt: null,
+        participant: { id: ownerParticipantId, role: 'owner', leftAt: BigInt(Date.now()) },
+        incident: incidentRow,
+      },
+      statusCode: 401,
+    },
+    {
+      label: 'ended incident',
+      session: {
+        id: 'session-id',
+        incidentId,
+        revokedAt: null,
+        participant: { id: ownerParticipantId, role: 'owner', leftAt: null },
+        incident: { ...incidentRow, status: 'ended' },
+      },
+      statusCode: 410,
+    },
+  ];
+
+  it.each(invalidSessionCases)('rejects a $label', async ({ session, statusCode }) => {
+    const { built } = createTestApp(undefined, session);
+    const { app } = await built;
+    apps.push(app);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentId}`,
+      headers: { authorization: 'Bearer owner-session-token' },
+    });
+    expect(response.statusCode).toBe(statusCode);
+  });
+
+  it('limits owner-only actions to owners and commanders', async () => {
+    const { built } = createTestApp(undefined, {
+      id: 'session-id',
+      incidentId,
+      revokedAt: null,
+      participant: { id: ownerParticipantId, role: 'field', leftAt: null },
+      incident: incidentRow,
+    });
+    const { app } = await built;
+    apps.push(app);
+
+    const inviteList = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incidentId}/invites`,
+      headers: { authorization: 'Bearer field-session-token' },
+    });
+    expect(inviteList.statusCode).toBe(403);
+    const endIncident = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/end`,
+      headers: { authorization: 'Bearer field-session-token' },
+    });
+    expect(endIncident.statusCode).toBe(403);
+    const assignTeam = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incidentId}/participants/${assignedParticipantId}/team`,
+      headers: { authorization: 'Bearer field-session-token' },
+      payload: { team: 'Engine 2' },
+    });
+    expect(assignTeam.statusCode).toBe(403);
+  });
+
+  it('allows an owner to end an incident and assign a participant team', async () => {
+    const { built, append } = createTestApp();
+    const { app } = await built;
+    apps.push(app);
+
+    const assignTeam = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incidentId}/participants/${assignedParticipantId}/team`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: { team: 'Engine 2' },
+    });
+    expect(assignTeam.statusCode).toBe(200);
+    expect(assignTeam.json()).toMatchObject({
+      participant: { id: assignedParticipantId, team: 'Engine 2' },
+    });
+
+    const ended = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/end`,
+      headers: { authorization: 'Bearer owner-session-token' },
+    });
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json()).toMatchObject({ incident: { id: incidentId, status: 'ended' } });
+    expect(append).toHaveBeenLastCalledWith(
+      incidentId,
+      'incident.ended',
+      { kind: 'participant', id: ownerParticipantId },
+      expect.any(Number),
+      { endedAt: expect.any(Number) },
+    );
+  });
+
+  it('limits authenticated incident writes to 30 per session per minute', async () => {
+    let attempts = 0;
+    const { built, append } = createTestApp(async () => [{ attempts: ++attempts }]);
+    const { app } = await built;
+    apps.push(app);
+
+    for (let index = 0; index < 30; index += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/incidents/${incidentId}/join-metric`,
+        headers: { authorization: 'Bearer owner-session-token' },
+        payload: { joinMs: 1000 },
+      });
+      expect(response.statusCode).toBe(200);
+    }
+
+    const limited = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/join-metric`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: { joinMs: 1000 },
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('60');
+    expect(append).toHaveBeenCalledTimes(30);
+  });
+
   it('sets a signed secure operator cookie and rejects an incorrect passcode', async () => {
     const { built } = createTestApp();
     const { app } = await built;

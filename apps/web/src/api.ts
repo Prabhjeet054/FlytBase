@@ -94,6 +94,17 @@ export interface IncidentStateParticipant {
   isSelf: boolean;
 }
 
+export interface IncidentDrone {
+  id: string;
+  name: string;
+  model: string;
+  source: string;
+  capabilities: string[];
+  status: string;
+  lastTelemetryAt: number;
+  attachedAt: number;
+}
+
 interface ApiErrorBody {
   message?: string;
 }
@@ -283,6 +294,13 @@ export function getIncidentState(id: string, sessionToken: string) {
   }>(`/api/incidents/${encodeURIComponent(id)}/state`, {
     headers: { authorization: `Bearer ${sessionToken}` },
   });
+}
+
+export function getIncidentDrones(id: string, sessionToken: string) {
+  return request<{ drones: IncidentDrone[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(id)}/drones`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
 }
 
 export function recordParticipantJoinTime(id: string, sessionToken: string, joinMs: number) {
