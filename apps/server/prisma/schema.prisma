@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Live incident. Status is updated by EventStore when an incident.ended event is appended.
+model Incident {
+  id                 String  @id @db.Uuid
+  title              String
+  type               String
+  status             String
+  createdAt          BigInt
+  endedAt            BigInt?
+  ownerParticipantId String  @db.Uuid
+  lat                Float
+  lng                Float
+  siteId             String?
+
+  participants    Participant[]
+  invites         Invite[]
+  sessions        Session[]
+  drones          Drone[]
+  annotations     Annotation[]
+  messages        Message[]
+  receipts        Receipt[]
+  media           Media[]
+  droneRequests   DroneRequest[]
+  alerts          Alert[]
+  bookmarks       Bookmark[]
+  events          Event[]
+  positionSamples PositionSample[]
+}
+
+model Participant {
+  id           String  @id @db.Uuid
+  incidentId   String  @db.Uuid
+  displayName  String
+  organization String
+  role         String
+  team         String?
+  joinedAt     BigInt
+  leftAt       BigInt?
+  deviceKind   String
+  lastSeenAt   BigInt
+
+  incident Incident  @relation(fields: [incidentId], references: [id])
+  sessions Session[]
+
+  @@index([incidentId])
+}
+
+model Invite {
+  id         String  @id @db.Uuid
+  incidentId String  @db.Uuid
+  tokenHash  String
+  label      String
+  createdBy  String  @db.Uuid
+  createdAt  BigInt
+  expiresAt  BigInt?
+  revokedAt  BigInt?
+  maxUses    Int?
+  uses       Int     @default(0)
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model Session {
+  id            String  @id @db.Uuid
+  incidentId    String  @db.Uuid
+  participantId String  @db.Uuid
+  tokenHash     String
+  createdAt     BigInt
+  revokedAt     BigInt?
+
+  incident    Incident    @relation(fields: [incidentId], references: [id])
+  participant Participant @relation(fields: [participantId], references: [id])
+
+  @@index([incidentId])
+  @@index([participantId])
+}
+
+model Drone {
+  id              String   @id @db.Uuid
+  incidentId      String   @db.Uuid
+  name            String
+  model           String
+  source          String
+  capabilities    String[]
+  status          String
+  lastTelemetryAt BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model Annotation {
+  id           String  @id @db.Uuid
+  incidentId   String  @db.Uuid
+  kind         String
+  category     String
+  label        String
+  geometry     Json
+  style        Json?
+  assignedTeam String?
+  supersedesId String? @db.Uuid
+  version      Int
+  status       String
+  createdBy    String  @db.Uuid
+  createdAt    BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model Message {
+  id                String  @id @db.Uuid
+  incidentId        String  @db.Uuid
+  fromParticipantId String  @db.Uuid
+  audience          Json
+  priority          String
+  requiresAck       Boolean
+  body              String
+  attachments       Json
+  context           Json?
+  clientId          String  @db.Uuid
+  createdAt         BigInt
+
+  incident Incident  @relation(fields: [incidentId], references: [id])
+  receipts Receipt[]
+
+  @@index([incidentId])
+}
+
+model Receipt {
+  messageId     String  @db.Uuid
+  participantId String  @db.Uuid
+  incidentId    String  @db.Uuid
+  deliveredAt   BigInt?
+  readAt        BigInt?
+  ackedAt       BigInt?
+
+  message  Message  @relation(fields: [messageId], references: [id])
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@id([messageId, participantId])
+  @@index([incidentId])
+}
+
+model Media {
+  id         String  @id @db.Uuid
+  incidentId String  @db.Uuid
+  kind       String
+  mime       String
+  bytes      Int
+  width      Int?
+  height     Int?
+  durationMs Int?
+  thumbUrl   String
+  url        String
+  lat        Float?
+  lng        Float?
+  headingDeg Float?
+  capturedAt BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model DroneRequest {
+  id              String  @id @db.Uuid
+  incidentId      String  @db.Uuid
+  kind            String
+  target          Json
+  note            String
+  status          String
+  assignedDroneId String? @db.Uuid
+  requestedBy     String  @db.Uuid
+  handledBy       String? @db.Uuid
+  createdAt       BigInt
+  updatedAt       BigInt?
+  acceptedAt      BigInt?
+  startedAt       BigInt?
+  completedAt     BigInt?
+  declinedAt      BigInt?
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model Alert {
+  id         String  @id @db.Uuid
+  incidentId String  @db.Uuid
+  kind       String
+  severity   String
+  subject    Json
+  message    String
+  createdAt  BigInt
+  resolvedAt BigInt?
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+model Bookmark {
+  id         String  @id @db.Uuid
+  incidentId String  @db.Uuid
+  timelineAt BigInt
+  note       String?
+  createdBy  String  @db.Uuid
+  createdAt  BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId])
+}
+
+/// Append-only hash chain. The primary key is UNIQUE(incidentId, seq).
+/// A migration trigger rejects UPDATE and DELETE.
+model Event {
+  incidentId String @db.Uuid
+  seq        Int
+  type       String
+  actorKind  String
+  actorId    String
+  occurredAt BigInt
+  recordedAt BigInt
+  payload    Json   @db.JsonB
+  prevHash   String
+  hash       String
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@id([incidentId, seq])
+  @@index([incidentId, recordedAt])
+}
+
+/// High-frequency positions. A thinned position.sampled event is written separately.
+model PositionSample {
+  id          String @id @default(uuid()) @db.Uuid
+  incidentId  String @db.Uuid
+  subjectKind String
+  subjectId   String
+  lat         Float
+  lng         Float
+  accuracy    Float?
+  heading     Float?
+  capturedAt  BigInt
+  receivedAt  BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId, subjectKind, subjectId, receivedAt])
+}

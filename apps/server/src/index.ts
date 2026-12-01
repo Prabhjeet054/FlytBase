@@ -1,23 +1,47 @@
-import Fastify from 'fastify';
-import { Server } from 'socket.io';
-import { SHARED_OK, sharedPackageName } from '@lir/shared';
+import { buildApp } from './app.js';
+import { loadConfig } from './config.js';
+import { createPrismaClient } from './db.js';
+import { EventStore } from './events/eventStore.js';
 
-const port = 3001;
-const host = '0.0.0.0';
+let config;
+try {
+  config = loadConfig();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+}
 
-const app = Fastify({ logger: true });
+const prisma = createPrismaClient(config.DATABASE_URL);
+const eventStore = new EventStore(prisma);
+const { app } = await buildApp({ config, prisma, eventStore });
 
-app.get('/health', async () => ({
-  ok: true,
-  service: 'server',
-  shared: sharedPackageName,
-  sharedOk: SHARED_OK,
-}));
+let closing = false;
 
-const io = new Server(app.server);
+async function shutdown(signal: string): Promise<void> {
+  if (closing) return;
+  closing = true;
+  app.log.info({ signal }, 'shutting down');
+  try {
+    await app.close();
+    await prisma.$disconnect();
+  } catch (error) {
+    app.log.error({ err: error }, 'shutdown failed');
+    process.exit(1);
+  }
+  process.exit(0);
+}
 
-io.on('connection', (socket) => {
-  socket.emit('ready', { shared: sharedPackageName });
+process.once('SIGINT', () => {
+  void shutdown('SIGINT');
+});
+process.once('SIGTERM', () => {
+  void shutdown('SIGTERM');
 });
 
-await app.listen({ port, host });
+try {
+  await app.listen({ port: config.PORT, host: config.HOST });
+} catch (error) {
+  app.log.error({ err: error }, 'failed to listen');
+  await prisma.$disconnect();
+  process.exit(1);
+}
