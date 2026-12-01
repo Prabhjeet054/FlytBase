@@ -38,7 +38,6 @@ export async function findSessionByToken(prisma: PrismaClient, token: string) {
   return prisma.session.findFirst({
     where: {
       tokenHash: createHash('sha256').update(token).digest('hex'),
-      revokedAt: null,
     },
     include: { participant: true, incident: true },
   });
@@ -64,14 +63,17 @@ export async function resolveIncidentSession(
   }
 
   const session = await findSessionFromRequest(request, prisma);
-  if (!session || session.participant.leftAt !== null) {
+  if (!session) {
+    return { statusCode: 401, message: 'Incident participant authentication required.' };
+  }
+  if (session.incident.status !== 'active') {
+    return { statusCode: 410, message: 'This incident has ended.' };
+  }
+  if (session.revokedAt !== null || session.participant.leftAt !== null) {
     return { statusCode: 401, message: 'Incident participant authentication required.' };
   }
   if (session.incidentId !== incidentId) {
     return { statusCode: 403, message: 'This session cannot access another incident.' };
-  }
-  if (session.incident.status !== 'active') {
-    return { statusCode: 410, message: 'This incident has ended.' };
   }
 
   return {

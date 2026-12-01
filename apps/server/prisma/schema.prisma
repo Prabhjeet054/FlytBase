@@ -100,6 +100,7 @@ model Session {
   id            String  @id @db.Uuid
   incidentId    String  @db.Uuid
   participantId String  @db.Uuid
+  inviteId      String? @db.Uuid
   tokenHash     String
   createdAt     BigInt
   revokedAt     BigInt?
@@ -110,6 +111,22 @@ model Session {
 
   @@index([incidentId])
   @@index([participantId])
+}
+
+model HandoverOffer {
+  id                  String  @id @db.Uuid
+  incidentId          String  @db.Uuid
+  fromParticipantId   String  @db.Uuid
+  targetParticipantId String? @db.Uuid
+  targetInviteId      String? @db.Uuid
+  note                String
+  status              String  @default("pending")
+  createdAt           BigInt
+  respondedAt         BigInt?
+
+  @@index([incidentId, status])
+  @@index([targetParticipantId, status])
+  @@index([targetInviteId, status])
 }
 
 model IncidentWriteRateLimit {

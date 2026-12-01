@@ -152,6 +152,7 @@ describe('server integration', () => {
     const { incidentId, ownerId, now } = await createIncident(prisma);
     await store.append(incidentId, 'incident.ended', { kind: 'system', id: 'system' }, now, {
       endedAt: now,
+      closedBy: 'Operator',
     });
     await expect(
       store.append(

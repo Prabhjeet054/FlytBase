@@ -90,9 +90,16 @@ const assignTeamBodySchema = z
 const assignRoleBodySchema = z
   .object({ role: z.enum(['commander', 'operator', 'field', 'remote', 'observer']) })
   .strict();
-const createTeamBodySchema = z
-  .object({ name: z.string().trim().min(1).max(80) })
-  .strict();
+const endIncidentBodySchema = z.object({ confirmation: z.literal('END') }).strict();
+const createHandoverBodySchema = z
+  .object({
+    note: z.string().trim().min(1).max(4000),
+    targetParticipantId: z.string().uuid().optional(),
+    targetInviteId: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine((input) => Boolean(input.targetParticipantId) !== Boolean(input.targetInviteId));
+const createTeamBodySchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
 const mediaVariantSchema = z.enum(['original', 'thumbnail']).default('original');
 const inlineMediaMimeTypes = new Set([
   'image/avif',
@@ -111,6 +118,15 @@ const inlineMediaMimeTypes = new Set([
 const JOIN_CODE_LIMIT = 10;
 const JOIN_CODE_WINDOW_MS = 60_000;
 const JOIN_CODE_LOCKOUT_MS = 15 * 60_000;
+
+class IncidentCommandError extends Error {
+  constructor(
+    readonly statusCode: 403 | 404 | 409,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 type IncidentRow = {
   id: string;
@@ -364,9 +380,32 @@ export function registerApiRoutes(
     return { incident: toIncident(incident), serverTime: Date.now() };
   });
 
+  app.get<{ Params: { id: string } }>('/api/ops/incidents/:id/review', async (request, reply) => {
+    if (!requireOperator(request, reply, config)) return reply;
+    const { id } = request.params;
+    const incident = await findIncident(prisma, id);
+    if (!incident) return reply.code(404).send({ message: 'Incident not found.' });
+    const [events, participants, teamCount] = await Promise.all([
+      eventStore.list(id, { limit: 5000 }),
+      prisma.participant.findMany({
+        where: { incidentId: id },
+        select: { id: true, displayName: true, organization: true, role: true },
+      }),
+      prisma.incidentTeam.count({ where: { incidentId: id } }),
+    ]);
+    return {
+      incident: toIncident(incident),
+      events,
+      participants,
+      participantCount: participants.length,
+      teamCount,
+      serverTime: Date.now(),
+    };
+  });
+
   app.get<{ Params: { id: string } }>('/api/incidents/:id/invites', {
     preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
-    handler: async (request, reply) => {
+    handler: async (request) => {
       const { id } = request.params;
       const invites = await prisma.invite.findMany({
         where: { incidentId: id },
@@ -507,23 +546,282 @@ export function registerApiRoutes(
   });
 
   app.post<{ Params: { id: string } }>('/api/incidents/:id/end', {
-    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner')],
     handler: async (request, reply) => {
       const authorization = request.incidentSession;
       if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      if (authorization.participant.id !== authorization.incident.ownerParticipantId) {
+        return reply.code(403).send({ message: 'Only the current incident owner can end it.' });
+      }
+      const parsed = endIncidentBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ message: 'Type END to confirm closing this incident.' });
+      }
       const endedAt = Date.now();
-      await eventStore.append(
-        authorization.incident.id,
-        'incident.ended',
-        { kind: 'participant', id: authorization.participant.id },
-        endedAt,
-        { endedAt },
-      );
+      const { id } = request.params;
+      try {
+        await eventStore.appendAnd(
+          authorization.incident.id,
+          'incident.ended',
+          { kind: 'participant', id: authorization.participant.id },
+          endedAt,
+          { endedAt, closedBy: authorization.participant.displayName },
+          async (tx) => {
+            const currentIncident = await tx.incident.findUnique({ where: { id } });
+            if (
+              !currentIncident ||
+              currentIncident.ownerParticipantId !== authorization.participant.id
+            ) {
+              throw new IncidentCommandError(403, 'Only the current incident owner can end it.');
+            }
+            await tx.session.updateMany({
+              where: { incidentId: id, revokedAt: null },
+              data: { revokedAt: BigInt(endedAt) },
+            });
+            await tx.invite.updateMany({
+              where: { incidentId: id, revokedAt: null },
+              data: { revokedAt: BigInt(endedAt) },
+            });
+          },
+        );
+      } catch (error) {
+        if (error instanceof IncidentCommandError) {
+          return reply.code(error.statusCode).send({ message: error.message });
+        }
+        throw error;
+      }
       return {
-        incident: { ...toIncident(authorization.incident), status: 'ended', endedAt },
+        incident: {
+          ...toIncident(authorization.incident),
+          status: 'ended',
+          endedAt,
+        },
+        closedBy: authorization.participant.displayName,
       };
     },
   });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/handovers', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner')],
+    handler: async (request, reply) => {
+      const { id } = request.params;
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      if (authorization.participant.id !== authorization.incident.ownerParticipantId) {
+        return reply.code(403).send({ message: 'Only the current incident owner can hand over.' });
+      }
+      const parsed = createHandoverBodySchema.safeParse(request.body);
+      if (!parsed.success)
+        return reply.code(400).send({ message: 'Provide a handover note and recipient.' });
+
+      const input = parsed.data;
+      const handoverId = randomUUID();
+      const createdAt = Date.now();
+      const payload = {
+        note: input.note,
+        createdBy: authorization.participant.id,
+        createdAt,
+        handoverId,
+        ...(input.targetParticipantId ? { targetParticipantId: input.targetParticipantId } : {}),
+        ...(input.targetInviteId ? { targetInviteId: input.targetInviteId } : {}),
+      };
+      try {
+        await eventStore.appendAnd(
+          id,
+          'handover.note',
+          { kind: 'participant', id: authorization.participant.id },
+          createdAt,
+          payload,
+          async (tx) => {
+            const currentIncident = await tx.incident.findUnique({ where: { id } });
+            if (
+              !currentIncident ||
+              currentIncident.ownerParticipantId !== authorization.participant.id
+            ) {
+              throw new IncidentCommandError(403, 'Only the current incident owner can hand over.');
+            }
+            if (input.targetParticipantId) {
+              const target = await tx.participant.findFirst({
+                where: {
+                  id: input.targetParticipantId,
+                  incidentId: id,
+                  leftAt: null,
+                },
+              });
+              if (!target || target.id === authorization.participant.id) {
+                throw new IncidentCommandError(404, 'Choose another active incident participant.');
+              }
+            } else if (input.targetInviteId) {
+              const targetInvite = await tx.invite.findFirst({
+                where: {
+                  id: input.targetInviteId,
+                  incidentId: id,
+                  revokedAt: null,
+                  maxUses: 1,
+                  uses: 0,
+                },
+              });
+              if (
+                !targetInvite ||
+                (targetInvite.expiresAt !== null && Number(targetInvite.expiresAt) <= createdAt)
+              ) {
+                throw new IncidentCommandError(
+                  404,
+                  'Choose an unused, single-use invite for the new commander.',
+                );
+              }
+            }
+            await tx.handoverOffer.create({
+              data: {
+                id: handoverId,
+                incidentId: id,
+                fromParticipantId: authorization.participant.id,
+                targetParticipantId: input.targetParticipantId ?? null,
+                targetInviteId: input.targetInviteId ?? null,
+                note: input.note,
+                status: 'pending',
+                createdAt: BigInt(createdAt),
+              },
+            });
+          },
+        );
+      } catch (error) {
+        if (error instanceof IncidentCommandError) {
+          return reply.code(error.statusCode).send({ message: error.message });
+        }
+        throw error;
+      }
+      return reply.code(201).send({ handover: { id: handoverId, note: input.note, createdAt } });
+    },
+  });
+
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/handovers/pending', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const session = await prisma.session.findUnique({
+        where: { id: authorization.sessionId },
+        select: { inviteId: true },
+      });
+      const handover = await prisma.handoverOffer.findFirst({
+        where: {
+          incidentId: request.params.id,
+          status: 'pending',
+          OR: [
+            { targetParticipantId: authorization.participant.id },
+            ...(session?.inviteId ? [{ targetInviteId: session.inviteId }] : []),
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!handover) return { handover: null };
+      const from = await prisma.participant.findUnique({
+        where: { id: handover.fromParticipantId },
+        select: { displayName: true },
+      });
+      return {
+        handover: {
+          id: handover.id,
+          note: handover.note,
+          createdAt: Number(handover.createdAt),
+          fromParticipantId: handover.fromParticipantId,
+          fromDisplayName: from?.displayName ?? 'Incident owner',
+        },
+      };
+    },
+  });
+
+  app.post<{ Params: { id: string; handoverId: string } }>(
+    '/api/incidents/:id/handovers/:handoverId/accept',
+    {
+      preHandler: requireIncidentSession('id', prisma),
+      handler: async (request, reply) => {
+        const { id, handoverId } = request.params;
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        const [handover, session] = await Promise.all([
+          prisma.handoverOffer.findFirst({ where: { id: handoverId, incidentId: id } }),
+          prisma.session.findUnique({
+            where: { id: authorization.sessionId },
+            select: { inviteId: true },
+          }),
+        ]);
+        if (!handover) return reply.code(404).send({ message: 'Handover offer not found.' });
+        if (handover.status !== 'pending') {
+          return reply.code(409).send({ message: 'This handover offer is no longer pending.' });
+        }
+        if (
+          handover.targetParticipantId !== authorization.participant.id &&
+          (!session?.inviteId || handover.targetInviteId !== session.inviteId)
+        ) {
+          return reply.code(403).send({ message: 'This handover offer is for another recipient.' });
+        }
+
+        const acceptedAt = Date.now();
+        try {
+          await eventStore.appendAnd(
+            id,
+            'ownership.transferred',
+            { kind: 'participant', id: authorization.participant.id },
+            acceptedAt,
+            {
+              fromParticipantId: handover.fromParticipantId,
+              toParticipantId: authorization.participant.id,
+            },
+            async (tx) => {
+              await tx.$queryRaw`SELECT "id" FROM "HandoverOffer" WHERE "id" = ${handoverId}::uuid FOR UPDATE`;
+              const current = await tx.handoverOffer.findUnique({ where: { id: handoverId } });
+              const incident = await tx.incident.findUnique({ where: { id } });
+              const targetParticipant = await tx.participant.findUnique({
+                where: { id: authorization.participant.id },
+                select: { leftAt: true },
+              });
+              const invitedRecipient =
+                current?.targetInviteId !== null && session?.inviteId === current?.targetInviteId;
+              if (
+                !current ||
+                current.status !== 'pending' ||
+                !incident ||
+                !targetParticipant ||
+                targetParticipant.leftAt !== null ||
+                incident.ownerParticipantId !== current.fromParticipantId ||
+                (current.targetParticipantId !== authorization.participant.id && !invitedRecipient)
+              ) {
+                throw new IncidentCommandError(409, 'This handover offer is no longer available.');
+              }
+              await tx.participant.update({
+                where: { id: current.fromParticipantId },
+                data: { role: 'commander' },
+              });
+              await tx.participant.update({
+                where: { id: authorization.participant.id },
+                data: { role: 'owner' },
+              });
+              await tx.incident.update({
+                where: { id },
+                data: { ownerParticipantId: authorization.participant.id },
+              });
+              await tx.handoverOffer.update({
+                where: { id: handoverId },
+                data: { status: 'accepted', respondedAt: BigInt(acceptedAt) },
+              });
+              await tx.handoverOffer.updateMany({
+                where: { incidentId: id, status: 'pending', id: { not: handoverId } },
+                data: { status: 'superseded', respondedAt: BigInt(acceptedAt) },
+              });
+            },
+          );
+        } catch (error) {
+          if (error instanceof IncidentCommandError) {
+            return reply.code(error.statusCode).send({ message: error.message });
+          }
+          throw error;
+        }
+        return { accepted: true, transferredAt: acceptedAt };
+      },
+    },
+  );
 
   app.post<{ Params: { id: string } }>('/api/incidents/:id/teams', {
     preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
@@ -534,7 +832,8 @@ export function registerApiRoutes(
       const existing = await prisma.incidentTeam.findUnique({
         where: { incidentId_name: { incidentId: id, name: parsed.data.name } },
       });
-      if (existing) return reply.code(409).send({ message: 'A team with that name already exists.' });
+      if (existing)
+        return reply.code(409).send({ message: 'A team with that name already exists.' });
       const team = await prisma.incidentTeam.create({
         data: {
           id: randomUUID(),
@@ -705,6 +1004,13 @@ export function registerApiRoutes(
       ) {
         return reply.code(404).send({ message: 'Media not found.' });
       }
+      const incidentStatus = await prisma.incident.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (incidentStatus?.status === 'ended') {
+        return reply.code(410).send({ message: 'This incident has ended.' });
+      }
       const query = request.query as {
         variant?: unknown;
         expires?: unknown;
@@ -732,14 +1038,17 @@ export function registerApiRoutes(
         )
       ) {
         const session = await prisma.session.findFirst({
-          where: { id: query.session, incidentId: id, revokedAt: null },
+          where: { id: query.session, incidentId: id },
           include: { participant: true, incident: true },
         });
-        if (!session || session.participant.leftAt !== null) {
+        if (!session) {
           return reply.code(401).send({ message: 'Incident participant authentication required.' });
         }
         if (session.incident.status !== 'active') {
           return reply.code(410).send({ message: 'This incident has ended.' });
+        }
+        if (session.revokedAt !== null || session.participant.leftAt !== null) {
+          return reply.code(401).send({ message: 'Incident participant authentication required.' });
         }
         reply.header('cache-control', 'private, no-store');
         reply.header('vary', 'cookie, authorization');
@@ -810,7 +1119,10 @@ export function registerApiRoutes(
       return reply.code(410).send({ message: 'This incident is no longer active.' });
     }
     const session = await findSessionFromRequest(request, prisma);
-    const canRejoin = session?.incidentId === incident.id && session.participant.leftAt === null;
+    const canRejoin =
+      session?.incidentId === incident.id &&
+      session.revokedAt === null &&
+      session.participant.leftAt === null;
     if (
       !canRejoin &&
       (invite.revokedAt !== null ||
@@ -857,6 +1169,7 @@ export function registerApiRoutes(
     const joined = await prisma.$transaction(async (tx) => {
       let invite = await tx.invite.findUnique({ where: lookup });
       if (!invite) return { kind: 'not-found' as const };
+      await tx.$queryRaw`SELECT "id" FROM "Incident" WHERE "id" = ${invite.incidentId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT "id" FROM "Invite" WHERE "id" = ${invite.id}::uuid FOR UPDATE`;
       invite = await tx.invite.findUnique({ where: { id: invite.id } });
       if (!invite) return { kind: 'not-found' as const };
@@ -930,6 +1243,7 @@ export function registerApiRoutes(
           id: randomUUID(),
           incidentId: invite.incidentId,
           participantId,
+          inviteId: invite.id,
           tokenHash: createHash('sha256').update(sessionToken).digest('hex'),
           createdAt: BigInt(now),
         },
@@ -1087,6 +1401,17 @@ export function registerApiRoutes(
     },
   });
 
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/events', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      if (!request.incidentSession) {
+        return reply.code(401).send({ message: 'Incident session required.' });
+      }
+      const events = await eventStore.list(request.params.id, { limit: 1000 });
+      return { events, serverTime: Date.now() };
+    },
+  });
+
   app.post<{ Params: { id: string } }>('/api/incidents/:id/join-metric', {
     preHandler: requireIncidentSession('id', prisma),
     handler: async (request, reply) => {
@@ -1149,7 +1474,7 @@ export function registerApiRoutes(
   app.get<{ Params: { id: string; siteId: string } }>('/api/incidents/:id/sites/:siteId', {
     preHandler: requireIncidentSession('id', prisma),
     handler: async (request, reply) => {
-      const { id, siteId } = request.params;
+      const { siteId } = request.params;
       const authorization = request.incidentSession;
       if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
       if (authorization.incident.siteId !== siteId) {

@@ -100,11 +100,17 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
     try {
       const session = await findSessionByToken(prisma, token);
-      if (!session || session.participant.leftAt !== null || session.incident.status !== 'active') {
+      if (
+        !session ||
+        session.revokedAt !== null ||
+        session.participant.leftAt !== null ||
+        session.incident.status !== 'active'
+      ) {
         return next(new Error('Incident session is invalid or inactive.'));
       }
       socket.data.incidentId = session.incidentId;
       socket.data.participantId = session.participantId;
+      socket.data.role = session.participant.role;
       next();
     } catch (error) {
       app.log.error({ err: error }, 'socket authentication failed');
@@ -274,10 +280,29 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   }
 
   const publishIncidentEvent = (event: IncidentEvent) => {
+    if (event.type === 'ownership.transferred') {
+      for (const socket of io.sockets.sockets.values()) {
+        if (socket.data.incidentId !== event.incidentId) continue;
+        if (socket.data.participantId === event.payload.toParticipantId) {
+          socket.data.role = 'owner';
+        } else if (socket.data.participantId === event.payload.fromParticipantId) {
+          socket.data.role = 'commander';
+        }
+      }
+    }
     io.to(`incident:${event.incidentId}`).emit('incident-event', event);
     if (event.type === 'incident.ended') {
       endedIncidents.add(event.incidentId);
-      io.in(`incident:${event.incidentId}`).disconnectSockets(true);
+      const room = `incident:${event.incidentId}`;
+      for (const socket of io.sockets.sockets.values()) {
+        if (
+          socket.rooms.has(room) &&
+          socket.data.role !== 'owner' &&
+          socket.data.role !== 'operator'
+        ) {
+          socket.disconnect(true);
+        }
+      }
     }
     if (event.type === 'participant.left') {
       removedParticipants.add(event.payload.participantId);

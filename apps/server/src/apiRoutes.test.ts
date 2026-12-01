@@ -39,7 +39,7 @@ type TestSession = {
   id: string;
   incidentId: string;
   revokedAt: null;
-  participant: { id: string; role: string; leftAt: bigint | null };
+  participant: { id: string; role: string; leftAt: bigint | null; displayName?: string };
   incident: typeof incidentRow;
 };
 
@@ -54,7 +54,12 @@ function createTestApp(
     id: 'session-id',
     incidentId,
     revokedAt: null,
-    participant: { id: ownerParticipantId, role: 'owner', leftAt: null },
+    participant: {
+      id: ownerParticipantId,
+      role: 'owner',
+      leftAt: null,
+      displayName: 'Incident owner',
+    },
     incident: incidentRow,
   },
 ) {
@@ -65,13 +70,21 @@ function createTestApp(
         ...data,
         endedAt: null,
       })),
+      findUnique: vi.fn(async () => incidentRow),
     },
     invite: {
       findUnique: vi.fn(async () => null),
       update: vi.fn(async () => ({})),
+      updateMany: vi.fn(async () => ({ count: 0 })),
     },
     participant: { create: vi.fn(async () => ({})) },
-    session: { create: vi.fn(async () => ({})) },
+    session: {
+      create: vi.fn(async () => ({})),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    handoverOffer: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+    },
   };
   const targetParticipant = {
     id: assignedParticipantId,
@@ -113,16 +126,29 @@ function createTestApp(
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
   } as unknown as PrismaClient;
-  const append = vi.fn(async (incidentId: string, type: string) => {
-    void incidentId;
-    void type;
-  });
+  const append = vi.fn(async () => undefined);
+  const appendAnd = vi.fn(
+    async (
+      ...args: [
+        string,
+        string,
+        unknown,
+        number,
+        unknown,
+        ((transaction: typeof tx, event: unknown) => Promise<void>)?,
+      ]
+    ) => {
+      const [, , , , , sideEffect] = args;
+      if (sideEffect) await sideEffect(tx, {});
+      await append(...args.slice(0, 5));
+    },
+  );
   const built = buildApp({
     config,
     prisma,
-    eventStore: { append, emitter: new EventEmitter() } as unknown as EventStore,
+    eventStore: { append, appendAnd, emitter: new EventEmitter() } as unknown as EventStore,
   });
-  return { built, prisma, tx, append };
+  return { built, prisma, tx, append, appendAnd };
 }
 
 async function login(app: Awaited<ReturnType<typeof buildApp>>['app']): Promise<string> {
@@ -150,7 +176,7 @@ describe('operator and site API', () => {
     expect(bearer.statusCode).toBe(200);
     expect(prisma.session.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ revokedAt: null, tokenHash: expect.any(String) }),
+        where: expect.objectContaining({ tokenHash: expect.any(String) }),
         include: { participant: true, incident: true },
       }),
     );
@@ -252,7 +278,7 @@ describe('operator and site API', () => {
   });
 
   it('allows an owner to end an incident and assign participant roles and teams', async () => {
-    const { built, append } = createTestApp();
+    const { built, append, appendAnd, tx } = createTestApp();
     const { app } = await built;
     apps.push(app);
 
@@ -293,15 +319,23 @@ describe('operator and site API', () => {
       method: 'POST',
       url: `/api/incidents/${incidentId}/end`,
       headers: { authorization: 'Bearer owner-session-token' },
+      payload: { confirmation: 'END' },
     });
     expect(ended.statusCode).toBe(200);
     expect(ended.json()).toMatchObject({ incident: { id: incidentId, status: 'ended' } });
+    expect(appendAnd).toHaveBeenCalledTimes(1);
+    expect(tx.session.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { incidentId, revokedAt: null } }),
+    );
+    expect(tx.invite.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { incidentId, revokedAt: null } }),
+    );
     expect(append).toHaveBeenLastCalledWith(
       incidentId,
       'incident.ended',
       { kind: 'participant', id: ownerParticipantId },
       expect.any(Number),
-      { endedAt: expect.any(Number) },
+      { endedAt: expect.any(Number), closedBy: expect.any(String) },
     );
   });
 
@@ -530,5 +564,27 @@ describe('operator and site API', () => {
       headers: { cookie },
     });
     expect(sites.json().sites).toHaveLength(3);
+  });
+
+  it('does not end an incident if ownership changes after authorization', async () => {
+    const { built, tx, append } = createTestApp();
+    const { app } = await built;
+    apps.push(app);
+    tx.incident.findUnique.mockResolvedValue({
+      ...incidentRow,
+      ownerParticipantId: assignedParticipantId,
+    });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/end`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: { confirmation: 'END' },
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(append).not.toHaveBeenCalled();
+    expect(tx.session.updateMany).not.toHaveBeenCalled();
+    expect(tx.invite.updateMany).not.toHaveBeenCalled();
   });
 });

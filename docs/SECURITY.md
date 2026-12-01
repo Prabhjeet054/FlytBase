@@ -27,13 +27,19 @@ Every participant route resolves the session centrally and compares its incident
 
 ### Ended incident
 
-Participant API requests and new Socket.IO handshakes for ended incidents are rejected. Connected sockets are disconnected when the end event is appended. Invite previews and joins reject ended incidents, and media reads re-check incident status so an old signed URL cannot restore access.
+Ending requires the current owner to type `END`. The `incident.ended` P0 event, ended status, and revocation of every participant session and invite commit in one transaction. Connected non-owner sockets are disconnected after the event is broadcast; the operator can still review the event log through the operator-only review route.
+
+Known old participant sessions and valid invite credentials receive `410 Gone` after closure. Invite previews and joins reject ended incidents, and media reads check incident status before session or signed-URL authorization. Participant clients persist only a closure tombstone, remove incident-scoped query/local/session data, and ask IndexedDB and the service worker to purge matching incident records. A reload with the tombstone renders the closed screen without requesting incident APIs.
+
+### Command handover
+
+Only the current owner can propose a handover. The proposal and note are written to the event log; the selected participant or recipient of a dedicated single-use invite must accept before ownership and roles change. On acceptance, the former owner remains a commander and other pending proposals are superseded. Handover events remain in the read-only operator review.
 
 ## Authorization policy
 
 `requireIncidentSession('id', prisma)` is the shared Fastify pre-handler for participant-scoped routes. It accepts a session cookie or bearer token, rejects revoked sessions, removed participants, cross-incident requests, and ended incidents, then attaches the participant and incident to the request. `requireRole(...roles)` is layered after it for privileged actions.
 
-Owners and commanders may manage invites, end an incident, assign teams, and remove participants. The incident owner cannot be removed. **No-go zone changes are restricted to owners and commanders** because changing a safety boundary can put responders at risk. This API slice does not yet expose annotation/zone mutation routes; any future route that creates or changes a `no_go` annotation must enforce this role policy before writing.
+Owners and commanders may manage invites, assign teams, and remove participants. Only the current owner may end an incident or propose a handover; a handover recipient becomes owner only after accepting. The incident owner cannot be removed. **No-go zone changes are restricted to owners and commanders** because changing a safety boundary can put responders at risk. This API slice does not yet expose annotation/zone mutation routes; any future route that creates or changes a `no_go` annotation must enforce this role policy before writing.
 
 ## Media and browser protections
 

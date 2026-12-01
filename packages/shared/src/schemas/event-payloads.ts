@@ -25,6 +25,7 @@ export const incidentUpdatedPayloadSchema = z
 
 export const incidentEndedPayloadSchema = z.object({
   endedAt: timestampMsSchema,
+  closedBy: z.string().min(1),
 });
 
 export const ownershipTransferredPayloadSchema = z.object({
@@ -123,6 +124,9 @@ export const handoverNotePayloadSchema = z.object({
   note: z.string().min(1),
   createdBy: uuidSchema,
   createdAt: timestampMsSchema,
+  handoverId: uuidSchema.optional(),
+  targetParticipantId: uuidSchema.optional(),
+  targetInviteId: uuidSchema.optional(),
 });
 
 export const incidentCreatedPayloadSchema = incidentSchema;

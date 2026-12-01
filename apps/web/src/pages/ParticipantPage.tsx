@@ -1,5 +1,7 @@
+import { useParams } from 'react-router-dom';
 import { IncidentWorkspace } from '../components/IncidentWorkspace';
 
 export function ParticipantPage() {
-  return <IncidentWorkspace mode="participant" />;
+  const { incidentId } = useParams();
+  return <IncidentWorkspace key={incidentId} mode="participant" />;
 }

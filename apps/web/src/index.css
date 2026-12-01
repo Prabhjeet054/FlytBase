@@ -2994,6 +2994,169 @@ input:focus-visible {
   font-size: 16px;
 }
 
+.incident-closed-screen {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px;
+  background: var(--page);
+}
+
+.incident-closed-card {
+  width: min(100%, 520px);
+  padding: 36px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  text-align: center;
+}
+
+.incident-closed-icon {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 20px;
+  place-items: center;
+  border: 1px solid var(--live);
+  border-radius: 50%;
+  color: var(--live);
+  background: var(--live-bg);
+}
+
+.incident-closed-card h1 {
+  margin: 6px 0 12px;
+  font-size: clamp(28px, 6vw, 40px);
+}
+
+.incident-closed-card > p:last-child {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.command-dialog-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 72%);
+}
+
+.command-dialog {
+  width: min(100%, 520px);
+  max-height: min(90dvh, 760px);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 20px 70px rgb(0 0 0 / 35%);
+}
+
+.command-dialog h2 {
+  margin: 0 0 8px;
+}
+
+.command-dialog p {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.command-dialog label {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+  color: var(--text-secondary);
+}
+
+.command-dialog input,
+.command-dialog select,
+.command-dialog textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--panel-raised);
+}
+
+.command-dialog textarea {
+  min-height: 150px;
+  resize: vertical;
+}
+
+.command-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.command-dialog-error {
+  color: var(--disconnected) !important;
+}
+
+.handover-invite-result {
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-raised);
+}
+
+.button-danger {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--disconnected);
+  border-radius: 9px;
+  color: #fff;
+  background: #9c3338;
+  font-weight: 700;
+}
+
+.button-danger:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.command-end-button {
+  color: var(--disconnected);
+}
+
+.handover-offer-banner {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--accent);
+  color: var(--text);
+  background: var(--panel-raised);
+}
+
+.handover-offer-banner strong,
+.handover-offer-banner span {
+  display: block;
+}
+
+.handover-offer-banner span {
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
+
+.handover-offer-banner p {
+  max-width: 800px;
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
 .operator-console-header {
   position: sticky;
   z-index: 8;

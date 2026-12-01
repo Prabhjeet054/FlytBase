@@ -150,8 +150,7 @@ export default function InvitePeopleSheet({
 
         {!sessionToken ? (
           <p className="form-error" role="alert">
-            This tab does not have the incident owner session. Reopen the incident from the operator
-            console to manage invites.
+            This tab does not have an incident session with permission to manage invites.
           </p>
         ) : (
           <>

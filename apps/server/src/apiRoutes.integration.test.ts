@@ -436,6 +436,274 @@ describe('operator API against Postgres', () => {
     }
   });
 
+  it('ends an incident atomically, revokes all access, and leaves operator review available', async ({
+    skip,
+  }) => {
+    if (!prisma || !built) skip();
+    const { app } = built!;
+    const operatorLogin = await app.inject({
+      method: 'POST',
+      url: '/api/ops/login',
+      payload: { passcode: config.OPERATOR_PASSCODE },
+    });
+    const operatorCookie = operatorLogin.headers['set-cookie'];
+    if (typeof operatorCookie !== 'string') throw new Error('Expected operator session cookie');
+    const cookie = operatorCookie.split(';', 1)[0]!;
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/ops/incidents',
+      headers: { cookie },
+      payload: {
+        title: `End incident integration ${randomUUID()}`,
+        type: 'fire',
+        location: { lat: 37.4, lng: -121.9 },
+      },
+    });
+    const { incident, ownerSessionToken } = created.json<{
+      incident: { id: string };
+      ownerSessionToken: string;
+    }>();
+    const inviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Field responder' },
+    });
+    const invite = inviteResponse.json<{ invite: { id: string }; url: string }>();
+    const token = new URL(invite.url).pathname.split('/').at(-1)!;
+    const joined = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { token, displayName: 'Field responder', role: 'field' },
+    });
+    const { sessionToken } = joined.json<{ sessionToken: string }>();
+
+    const unconfirmed = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/end`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { confirmation: 'STOP' },
+    });
+    expect(unconfirmed.statusCode).toBe(400);
+
+    const ended = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/end`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { confirmation: 'END' },
+    });
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json()).toMatchObject({
+      incident: { id: incident.id, status: 'ended', endedAt: expect.any(Number) },
+      closedBy: 'Operator',
+    });
+
+    const [storedIncident, sessions, storedInvite, events] = await Promise.all([
+      prisma!.incident.findUnique({ where: { id: incident.id } }),
+      prisma!.session.findMany({ where: { incidentId: incident.id } }),
+      prisma!.invite.findUnique({ where: { id: invite.invite.id } }),
+      prisma!.event.findMany({ where: { incidentId: incident.id }, orderBy: { seq: 'asc' } }),
+    ]);
+    expect(storedIncident?.status).toBe('ended');
+    expect(storedIncident?.endedAt).not.toBeNull();
+    expect(sessions.length).toBe(2);
+    expect(sessions.every((session) => session.revokedAt !== null)).toBe(true);
+    expect(storedInvite?.revokedAt).not.toBeNull();
+    expect(events.at(-1)).toMatchObject({
+      type: 'incident.ended',
+      payload: { endedAt: Number(storedIncident!.endedAt), closedBy: 'Operator' },
+    });
+
+    for (const oldToken of [ownerSessionToken, sessionToken]) {
+      const state = await app.inject({
+        method: 'GET',
+        url: `/api/incidents/${incident.id}/state`,
+        headers: { authorization: `Bearer ${oldToken}` },
+      });
+      expect(state.statusCode).toBe(410);
+    }
+    const oldInvitePreview = await app.inject({
+      method: 'POST',
+      url: '/api/join/preview',
+      payload: { token },
+    });
+    expect(oldInvitePreview.statusCode).toBe(410);
+    const oldInviteJoin = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: { token, displayName: 'Late responder', role: 'field' },
+    });
+    expect(oldInviteJoin.statusCode).toBe(410);
+
+    const review = await app.inject({
+      method: 'GET',
+      url: `/api/ops/incidents/${incident.id}/review`,
+      headers: { cookie },
+    });
+    expect(review.statusCode).toBe(200);
+    expect(review.json()).toMatchObject({
+      incident: { id: incident.id, status: 'ended' },
+      events: expect.arrayContaining([expect.objectContaining({ type: 'incident.ended' })]),
+    });
+  });
+
+  it('transfers command only after a participant or dedicated invite accepts', async ({ skip }) => {
+    if (!prisma || !built) skip();
+    const { app } = built!;
+    const operatorLogin = await app.inject({
+      method: 'POST',
+      url: '/api/ops/login',
+      payload: { passcode: config.OPERATOR_PASSCODE },
+    });
+    const operatorCookie = operatorLogin.headers['set-cookie'];
+    if (typeof operatorCookie !== 'string') throw new Error('Expected operator session cookie');
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/ops/incidents',
+      headers: { cookie: operatorCookie.split(';', 1)[0]! },
+      payload: {
+        title: `Handover integration ${randomUUID()}`,
+        type: 'search',
+        location: { lat: 37.4, lng: -121.9 },
+      },
+    });
+    const { incident, ownerSessionToken } = created.json<{
+      incident: { id: string; ownerParticipantId: string };
+      ownerSessionToken: string;
+    }>();
+    const firstInviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Incoming commander' },
+    });
+    const firstInvite = firstInviteResponse.json<{ url: string }>();
+    const firstJoin = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: {
+        token: new URL(firstInvite.url).pathname.split('/').at(-1),
+        displayName: 'Day commander',
+        role: 'remote',
+      },
+    });
+    const first = firstJoin.json<{ participant: { id: string }; sessionToken: string }>();
+    const firstOffer = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/handovers`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { targetParticipantId: first.participant.id, note: 'Open issue: check west gate.' },
+    });
+    expect(firstOffer.statusCode).toBe(201);
+    const offer = firstOffer.json<{ handover: { id: string } }>();
+    const pending = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/handovers/pending`,
+      headers: { authorization: `Bearer ${first.sessionToken}` },
+    });
+    expect(pending.json()).toMatchObject({
+      handover: { id: offer.handover.id, note: 'Open issue: check west gate.' },
+    });
+    const deniedAcceptance = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/handovers/${offer.handover.id}/accept`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: {},
+    });
+    expect(deniedAcceptance.statusCode).toBe(403);
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/handovers/${offer.handover.id}/accept`,
+      headers: { authorization: `Bearer ${first.sessionToken}` },
+      payload: {},
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(
+      await prisma!.incident.findUnique({
+        where: { id: incident.id },
+        select: { ownerParticipantId: true },
+      }),
+    ).toEqual({ ownerParticipantId: first.participant.id });
+    expect(
+      await prisma!.participant.findUnique({
+        where: { id: incident.ownerParticipantId },
+        select: { role: true },
+      }),
+    ).toEqual({ role: 'commander' });
+    const previousOwnerEnd = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/end`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { confirmation: 'END' },
+    });
+    expect(previousOwnerEnd.statusCode).toBe(403);
+
+    const commanderInviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${first.sessionToken}` },
+      payload: { label: 'Day-shift commander', maxUses: 1, defaultRole: 'commander' },
+    });
+    const commanderInvite = commanderInviteResponse.json<{
+      invite: { id: string };
+      url: string;
+    }>();
+    const secondOffer = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/handovers`,
+      headers: { authorization: `Bearer ${first.sessionToken}` },
+      payload: {
+        targetInviteId: commanderInvite.invite.id,
+        note: 'Pending request: confirm staffing.',
+      },
+    });
+    expect(secondOffer.statusCode).toBe(201);
+    const secondHandover = secondOffer.json<{ handover: { id: string } }>();
+    const secondJoin = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: {
+        token: new URL(commanderInvite.url).pathname.split('/').at(-1),
+        displayName: 'Next commander',
+        role: 'remote',
+      },
+    });
+    const second = secondJoin.json<{ participant: { id: string }; sessionToken: string }>();
+    const secondPending = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/handovers/pending`,
+      headers: { authorization: `Bearer ${second.sessionToken}` },
+    });
+    expect(secondPending.json()).toMatchObject({
+      handover: { id: secondHandover.handover.id, note: 'Pending request: confirm staffing.' },
+    });
+    const secondAccepted = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/handovers/${secondHandover.handover.id}/accept`,
+      headers: { authorization: `Bearer ${second.sessionToken}` },
+      payload: {},
+    });
+    expect(secondAccepted.statusCode).toBe(200);
+    const eventTypes = (
+      await prisma!.event.findMany({
+        where: { incidentId: incident.id },
+        orderBy: { seq: 'asc' },
+        select: { type: true },
+      })
+    ).map(({ type }) => type);
+    expect(eventTypes.filter((type) => type === 'handover.note')).toHaveLength(2);
+    expect(eventTypes.filter((type) => type === 'ownership.transferred')).toHaveLength(2);
+    expect(eventTypes.indexOf('handover.note')).toBeLessThan(
+      eventTypes.indexOf('ownership.transferred'),
+    );
+    expect(
+      await prisma!.incident.findUnique({
+        where: { id: incident.id },
+        select: { ownerParticipantId: true },
+      }),
+    ).toEqual({ ownerParticipantId: second.participant.id });
+  });
+
   it('scopes drones and serves media only through session-bound signed URLs', async ({ skip }) => {
     if (!prisma || !built) skip();
     const { app } = built!;
@@ -579,6 +847,7 @@ describe('operator API against Postgres', () => {
         method: 'POST',
         url: `/api/incidents/${incidentA.incident.id}/end`,
         headers: { authorization: `Bearer ${incidentA.ownerSessionToken}` },
+        payload: { confirmation: 'END' },
       });
       expect(ended.statusCode).toBe(200);
       const endedMedia = await app.inject({
@@ -597,7 +866,9 @@ describe('operator API against Postgres', () => {
     }
   });
 
-  it('creates teams, updates roster roles, and persists participant leave state', async ({ skip }) => {
+  it('creates teams, updates roster roles, and persists participant leave state', async ({
+    skip,
+  }) => {
     if (!prisma || !built) skip();
     const { app } = built!;
     const operatorLogin = await app.inject({

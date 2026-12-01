@@ -1,10 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
+  acceptHandover,
   ApiError,
+  createHandover,
+  createIncidentInvite,
+  endIncident,
+  getPendingHandover,
   getIncidentSessionToken,
   getIncidentDrones,
+  getIncidentEvents,
   getIncidentState,
   getOperatorIncident,
   getParticipantIncident,
@@ -14,9 +20,11 @@ import {
   type IncidentStateParticipant,
 } from '../api';
 import type { IncidentEvent } from '@lir/shared';
+import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
+import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
 import { connectIncidentSocket } from '../realtime';
@@ -108,7 +116,12 @@ const rosterEventTypes: IncidentEvent['type'][] = [
   'participant.connected',
   'participant.disconnected',
   'participant.updated',
+  'handover.note',
+  'ownership.transferred',
 ];
+
+const initialHandoverNote =
+  'Current situation:\nOpen issues:\nPending requests:\n\nAuto-summary placeholder — add the incident summary when available.';
 
 function ConnectionBanner() {
   return (
@@ -185,7 +198,11 @@ function DronesPanel({ drones }: { drones: IncidentDrone[] }) {
   );
 }
 
-function FeedPanel() {
+function FeedPanel({
+  handoverAnnouncement,
+}: {
+  handoverAnnouncement: { text: string; time: string } | null;
+}) {
   return (
     <section className="panel-section feed-panel">
       <div className="panel-section-heading">
@@ -196,6 +213,18 @@ function FeedPanel() {
         <span className="feed-unread">2 NEW</span>
       </div>
       <div className="feed-list">
+        {handoverAnnouncement && (
+          <article className="feed-row handover-feed-row">
+            <time>{handoverAnnouncement.time}</time>
+            <span className="feed-icon">
+              <Icon name="people" size={15} />
+            </span>
+            <div>
+              <strong>{handoverAnnouncement.text}</strong>
+              <small>Command handover · incident event log</small>
+            </div>
+          </article>
+        )}
         {feedItems.map((item) => (
           <article className="feed-row" key={item.time}>
             <time>{item.time}</time>
@@ -264,6 +293,7 @@ function MessagesPanel() {
 
 function MobileContent({
   tab,
+  handoverAnnouncement,
   participants,
   teams,
   drones,
@@ -272,6 +302,7 @@ function MobileContent({
   sessionToken,
 }: {
   tab: WorkspaceTab;
+  handoverAnnouncement: { text: string; time: string } | null;
   participants?: IncidentStateParticipant[];
   teams?: Array<{ name: string; capacity: number }>;
   drones: IncidentDrone[];
@@ -292,7 +323,7 @@ function MobileContent({
   }
   if (tab === 'Drones') return <DronesPanel drones={drones} />;
   if (tab === 'Messages') return <MessagesPanel />;
-  return <FeedPanel />;
+  return <FeedPanel handoverAnnouncement={handoverAnnouncement} />;
 }
 
 function ActionMenu({ onAction }: { onAction: (action: string) => void }) {
@@ -331,34 +362,66 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const params = useParams();
   const incidentId = params.incidentId ?? params.id ?? '';
   const isOperator = mode === 'operator';
+  const navigate = useNavigate();
   const incidentSessionToken = getIncidentSessionToken(incidentId);
+  const [closedIncident, setClosedIncident] = useState(() =>
+    isOperator || !incidentId ? null : readClosedIncident(incidentId),
+  );
   const incidentQuery = useQuery({
     queryKey: ['incident', mode, incidentId],
     queryFn: () =>
       mode === 'operator' ? getOperatorIncident(incidentId) : getParticipantIncident(incidentId),
-    enabled: incidentId.length > 0,
+    enabled: incidentId.length > 0 && (isOperator || !closedIncident),
     retry: false,
   });
   const stateQuery = useQuery({
     queryKey: ['incident-state', incidentId],
     queryFn: () => getIncidentState(incidentId, incidentSessionToken!),
-    enabled: Boolean(incidentId && incidentSessionToken),
+    enabled: Boolean(incidentId && incidentSessionToken && (isOperator || !closedIncident)),
     refetchInterval: 10_000,
     retry: false,
   });
   const dronesQuery = useQuery({
     queryKey: ['incident-drones', incidentId],
     queryFn: () => getIncidentDrones(incidentId, incidentSessionToken!),
-    enabled: Boolean(incidentId && incidentSessionToken),
+    enabled: Boolean(incidentId && incidentSessionToken && (isOperator || !closedIncident)),
     refetchInterval: 10_000,
     retry: false,
   });
+  const eventsQuery = useQuery({
+    queryKey: ['incident-events', incidentId],
+    queryFn: () => getIncidentEvents(incidentId, incidentSessionToken!),
+    enabled: Boolean(incidentId && incidentSessionToken && (isOperator || !closedIncident)),
+    retry: false,
+  });
   const queryClient = useQueryClient();
+  const handoverQuery = useQuery({
+    queryKey: ['incident-handover-pending', incidentId],
+    queryFn: () => getPendingHandover(incidentId, incidentSessionToken!),
+    enabled: Boolean(incidentId && incidentSessionToken && !isOperator && !closedIncident),
+    retry: false,
+  });
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+  const [endDialogOpen, setEndDialogOpen] = useState(false);
+  const [handoverDialogOpen, setHandoverDialogOpen] = useState(false);
+  const [endConfirmation, setEndConfirmation] = useState('');
+  const [handoverTarget, setHandoverTarget] = useState('');
+  const [handoverNote, setHandoverNote] = useState(initialHandoverNote);
+  const [handoverInvite, setHandoverInvite] = useState<{
+    id: string;
+    url: string;
+    code: string;
+  } | null>(null);
+  const [commandBusy, setCommandBusy] = useState(false);
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const [handoverAnnouncement, setHandoverAnnouncement] = useState<{
+    text: string;
+    time: string;
+  } | null>(null);
   const [mapVisible, setMapVisible] = useState(false);
   const [coachStep, setCoachStep] = useState<number | null>(null);
   const [locationPromptVisible, setLocationPromptVisible] = useState(false);
@@ -369,7 +432,54 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const markMapVisible = useCallback(() => setMapVisible(true), []);
 
   useEffect(() => {
-    if (!incidentId || !incidentSessionToken) return;
+    if (
+      isOperator ||
+      closedIncident ||
+      !(incidentQuery.error instanceof ApiError) ||
+      incidentQuery.error.status !== 410
+    ) {
+      return;
+    }
+    const closed = { endedAt: null, closedBy: 'incident owner' };
+    storeClosedIncident(incidentId, closed);
+    setClosedIncident(closed);
+    void clearIncidentClientData(incidentId, incidentSessionToken, queryClient).catch(
+      (error: unknown) => console.error('Incident cache cleanup failed.', error),
+    );
+  }, [
+    closedIncident,
+    incidentId,
+    incidentQuery.error,
+    incidentSessionToken,
+    isOperator,
+    queryClient,
+  ]);
+
+  useEffect(() => {
+    const participants = stateQuery.data?.participants ?? [];
+    const latestTransfer = [...(eventsQuery.data?.events ?? [])]
+      .reverse()
+      .find((event) => event.type === 'ownership.transferred');
+    if (!latestTransfer || latestTransfer.type !== 'ownership.transferred') return;
+    const from = participants.find(
+      (participant) => participant.id === latestTransfer.payload.fromParticipantId,
+    );
+    const to = participants.find(
+      (participant) => participant.id === latestTransfer.payload.toParticipantId,
+    );
+    const time = new Date(latestTransfer.occurredAt).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    setHandoverAnnouncement({
+      text: `Command handed from ${from?.displayName ?? 'previous commander'} to ${to?.displayName ?? 'new commander'} at ${time}`,
+      time,
+    });
+  }, [eventsQuery.data, stateQuery.data]);
+
+  useEffect(() => {
+    if (!incidentId || !incidentSessionToken || (closedIncident && !isOperator)) return;
     const socket = connectIncidentSocket(incidentSessionToken);
     const sendHeartbeat = () => {
       if (socket.connected) socket.emit('heartbeat');
@@ -377,7 +487,21 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     const heartbeatTimer = window.setInterval(sendHeartbeat, 5_000);
     socket.on('connect', sendHeartbeat);
     socket.on('incident-event', (event: IncidentEvent) => {
-      if (event.incidentId !== incidentId || !rosterEventTypes.includes(event.type)) return;
+      if (event.incidentId !== incidentId) return;
+      if (event.type === 'incident.ended') {
+        if (!isOperator) {
+          const closed = { endedAt: event.payload.endedAt, closedBy: event.payload.closedBy };
+          storeClosedIncident(incidentId, closed);
+          setClosedIncident(closed);
+          void clearIncidentClientData(incidentId, incidentSessionToken, queryClient).catch(
+            (error: unknown) => console.error('Incident cache cleanup failed.', error),
+          );
+        } else {
+          void queryClient.invalidateQueries({ queryKey: ['ops', 'incidents'] });
+        }
+        return;
+      }
+      if (!rosterEventTypes.includes(event.type)) return;
       if (event.type === 'participant.joined') {
         addToast(`${event.payload.displayName} joined the incident.`, 'info');
       }
@@ -392,7 +516,40 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
           hour: '2-digit',
           minute: '2-digit',
         });
-        addToast(`${participant?.displayName ?? 'A participant'} left the incident at ${leftTime}.`, 'info');
+        addToast(
+          `${participant?.displayName ?? 'A participant'} left the incident at ${leftTime}.`,
+          'info',
+        );
+      }
+      if (event.type === 'handover.note') {
+        void queryClient.invalidateQueries({
+          queryKey: ['incident-handover-pending', incidentId],
+        });
+        void queryClient.invalidateQueries({ queryKey: ['incident-events', incidentId] });
+      }
+      if (event.type === 'ownership.transferred') {
+        const cachedState = queryClient.getQueryData<{
+          participants: IncidentStateParticipant[];
+        }>(['incident-state', incidentId]);
+        const from = cachedState?.participants.find(
+          (item) => item.id === event.payload.fromParticipantId,
+        );
+        const to = cachedState?.participants.find(
+          (item) => item.id === event.payload.toParticipantId,
+        );
+        const time = new Date(event.occurredAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+        const announcement = `Command handed from ${from?.displayName ?? 'previous commander'} to ${to?.displayName ?? 'new commander'} at ${time}`;
+        setHandoverAnnouncement({ text: announcement, time });
+        addToast(announcement, 'info');
+        void queryClient.invalidateQueries({ queryKey: ['incident', mode, incidentId] });
+        void queryClient.invalidateQueries({
+          queryKey: ['incident-handover-pending', incidentId],
+        });
+        void queryClient.invalidateQueries({ queryKey: ['incident-events', incidentId] });
       }
       void queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
     });
@@ -400,7 +557,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       window.clearInterval(heartbeatTimer);
       socket.disconnect();
     };
-  }, [incidentId, incidentSessionToken, queryClient, addToast]);
+  }, [addToast, closedIncident, incidentId, incidentSessionToken, isOperator, mode, queryClient]);
 
   const finishCoach = useCallback(() => {
     window.localStorage.setItem('first-map-coach-complete', '1');
@@ -506,6 +663,98 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     );
   }
 
+  async function submitEndIncident(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (endConfirmation !== 'END' || !incidentSessionToken) return;
+    setCommandBusy(true);
+    setCommandError(null);
+    try {
+      const ended = await endIncident(incidentId, incidentSessionToken);
+      setEndDialogOpen(false);
+      if (isOperator) {
+        navigate(`/review/${incidentId}`, { replace: true });
+      } else {
+        const closed = {
+          endedAt: ended.incident.endedAt ?? null,
+          closedBy: ended.closedBy,
+        };
+        storeClosedIncident(incidentId, closed);
+        setClosedIncident(closed);
+        void clearIncidentClientData(incidentId, incidentSessionToken, queryClient).catch(
+          (error: unknown) => console.error('Incident cache cleanup failed.', error),
+        );
+      }
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : 'Could not close the incident.');
+    } finally {
+      setCommandBusy(false);
+    }
+  }
+
+  async function submitHandover(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!incidentSessionToken || !handoverTarget || !handoverNote.trim()) return;
+    setCommandBusy(true);
+    setCommandError(null);
+    try {
+      let targetInviteId: string | undefined;
+      let targetParticipantId: string | undefined;
+      if (handoverTarget === '__new_commander__') {
+        let invite = handoverInvite;
+        if (!invite) {
+          const created = await createIncidentInvite(incidentId, incidentSessionToken, {
+            label: 'Day commander',
+            maxUses: 1,
+            defaultRole: 'commander',
+          });
+          invite = {
+            id: created.invite.id,
+            url: created.url,
+            code: created.code,
+          };
+          setHandoverInvite(invite);
+        }
+        targetInviteId = invite.id;
+      } else {
+        targetParticipantId = handoverTarget;
+      }
+      await createHandover(incidentId, incidentSessionToken, {
+        note: handoverNote.trim(),
+        ...(targetParticipantId ? { targetParticipantId } : {}),
+        ...(targetInviteId ? { targetInviteId } : {}),
+      });
+      setHandoverTarget('');
+      if (!targetInviteId) setHandoverDialogOpen(false);
+      addToast('Handover note shared. Command transfers when the recipient accepts.', 'success');
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : 'Could not create the handover.');
+    } finally {
+      setCommandBusy(false);
+    }
+  }
+
+  async function acceptPendingHandover() {
+    const pending = handoverQuery.data?.handover;
+    if (!pending || !incidentSessionToken) return;
+    setCommandBusy(true);
+    setCommandError(null);
+    try {
+      await acceptHandover(incidentId, pending.id, incidentSessionToken);
+      await queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
+      await queryClient.invalidateQueries({
+        queryKey: ['incident-handover-pending', incidentId],
+      });
+    } catch (error) {
+      setCommandError(error instanceof Error ? error.message : 'Could not accept the handover.');
+    } finally {
+      setCommandBusy(false);
+    }
+  }
+
+  if (closedIncident && !isOperator) {
+    return <IncidentClosedScreen closed={closedIncident} />;
+  }
+
   if (incidentQuery.isPending) {
     return (
       <main className="incident-loading" aria-busy="true">
@@ -525,7 +774,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }
 
   const { incident, serverTime } = incidentQuery.data;
-  const inviteSessionToken = isOperator ? incidentSessionToken : null;
+  const selfParticipant = stateQuery.data?.participants.find((participant) => participant.isSelf);
+  const currentOwnerId =
+    stateQuery.data?.incident.ownerParticipantId ?? incident.ownerParticipantId;
+  const isCurrentOwner = selfParticipant?.id === currentOwnerId;
+  const canManageInvites =
+    isOperator || selfParticipant?.role === 'owner' || selfParticipant?.role === 'commander';
+  const inviteSessionToken = canManageInvites ? incidentSessionToken : null;
 
   function handleShareAction(action: string) {
     setShareOpen(false);
@@ -553,6 +808,36 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         <header className="mobile-status-bar">
           <IncidentStatusBar incident={incident} serverTime={serverTime} compact />
           <div className="mobile-status-actions">
+            {canManageInvites && (
+              <button
+                type="button"
+                className="mobile-invite-button"
+                onClick={() => setInviteSheetOpen(true)}
+              >
+                Invite
+              </button>
+            )}
+            {isCurrentOwner && (
+              <>
+                <button
+                  type="button"
+                  className="mobile-invite-button"
+                  onClick={() => setHandoverDialogOpen(true)}
+                >
+                  Hand over
+                </button>
+                <button
+                  type="button"
+                  className="mobile-invite-button"
+                  onClick={() => {
+                    setCommandError(null);
+                    setEndDialogOpen(true);
+                  }}
+                >
+                  End
+                </button>
+              </>
+            )}
             {isOperator && (
               <button
                 type="button"
@@ -584,19 +869,43 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             <button type="button" className="header-control" onClick={() => setAlertOpen(true)}>
               <Icon name="alert" size={16} /> Alert
             </button>
-            {isOperator && (
+            {isCurrentOwner && (
               <>
                 <button
                   type="button"
                   className="header-control"
-                  onClick={() => setInviteSheetOpen(true)}
+                  onClick={() => {
+                    setCommandError(null);
+                    setHandoverDialogOpen(true);
+                  }}
                 >
-                  <Icon name="people" size={16} /> Invite people
+                  <Icon name="people" size={16} /> Hand over command
                 </button>
-                <Link className="header-control" to={`/review/${incidentId}`}>
-                  <Icon name="activity" size={16} /> Review
-                </Link>
+                <button
+                  type="button"
+                  className="header-control command-end-button"
+                  onClick={() => {
+                    setCommandError(null);
+                    setEndDialogOpen(true);
+                  }}
+                >
+                  End incident
+                </button>
               </>
+            )}
+            {canManageInvites && (
+              <button
+                type="button"
+                className="header-control"
+                onClick={() => setInviteSheetOpen(true)}
+              >
+                <Icon name="people" size={16} /> Invite people
+              </button>
+            )}
+            {isOperator && (
+              <Link className="header-control" to={`/review/${incidentId}`}>
+                <Icon name="activity" size={16} /> Review
+              </Link>
             )}
             <ThemeToggle />
           </div>
@@ -604,6 +913,24 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       )}
 
       {layoutMode !== 'phone' && <ConnectionBanner />}
+
+      {!isOperator && handoverQuery.data?.handover && (
+        <section className="handover-offer-banner" role="status">
+          <div>
+            <strong>Command handover awaiting your acceptance</strong>
+            <span>From {handoverQuery.data.handover.fromDisplayName}</span>
+            <p>{handoverQuery.data.handover.note}</p>
+          </div>
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={commandBusy}
+            onClick={() => void acceptPendingHandover()}
+          >
+            {commandBusy ? 'Accepting…' : 'Accept command'}
+          </button>
+        </section>
+      )}
 
       <div className="workspace-body">
         <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
@@ -744,7 +1071,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         <aside className="workspace-panel right-panel" aria-label="Incident messages and timeline">
           <MessagesPanel />
           <PanelDivider />
-          <FeedPanel />
+          <FeedPanel handoverAnnouncement={handoverAnnouncement} />
           <button
             type="button"
             className="urgent-preview-button"
@@ -798,6 +1125,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             <div className="sheet-content">
               <MobileContent
                 tab={activeTab}
+                handoverAnnouncement={handoverAnnouncement}
                 participants={stateQuery.data?.participants}
                 teams={stateQuery.data?.teams}
                 drones={dronesQuery.data?.drones ?? []}
@@ -833,7 +1161,115 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       )}
 
       {alertOpen && <FullScreenAlert onClose={() => setAlertOpen(false)} />}
-      {inviteSheetOpen && isOperator && (
+      {endDialogOpen && (
+        <div className="command-dialog-backdrop">
+          <form
+            className="command-dialog"
+            aria-labelledby="end-incident-title"
+            onSubmit={(event) => void submitEndIncident(event)}
+          >
+            <p className="eyebrow">CLOSE INCIDENT</p>
+            <h2 id="end-incident-title">End this incident?</h2>
+            <p>
+              Everyone will be removed, all sessions and invites revoked, and participant access
+              closed. The operator review remains available.
+            </p>
+            <label>
+              Type END to confirm
+              <input
+                autoFocus
+                autoComplete="off"
+                value={endConfirmation}
+                onChange={(event) => setEndConfirmation(event.target.value)}
+              />
+            </label>
+            {commandError && <p className="command-dialog-error">{commandError}</p>}
+            <div className="command-dialog-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setEndDialogOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="button button-danger"
+                disabled={endConfirmation !== 'END' || commandBusy}
+              >
+                {commandBusy ? 'Closing…' : 'End incident'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {handoverDialogOpen && (
+        <div className="command-dialog-backdrop">
+          <form
+            className="command-dialog"
+            aria-labelledby="handover-title"
+            onSubmit={(event) => void submitHandover(event)}
+          >
+            <p className="eyebrow">SHIFT CHANGE</p>
+            <h2 id="handover-title">Hand over command</h2>
+            <p>The recipient must accept before ownership transfers.</p>
+            <label>
+              Choose the next commander
+              <select
+                required
+                value={handoverTarget}
+                onChange={(event) => setHandoverTarget(event.target.value)}
+              >
+                <option value="">Select a person</option>
+                {(stateQuery.data?.participants ?? [])
+                  .filter(
+                    (participant) =>
+                      participant.id !== incident.ownerParticipantId && participant.leftAt === null,
+                  )
+                  .map((participant) => (
+                    <option key={participant.id} value={participant.id}>
+                      {participant.displayName} · {participant.organization}
+                    </option>
+                  ))}
+                <option value="__new_commander__">Invite a new day commander</option>
+              </select>
+            </label>
+            <label>
+              Handover note
+              <textarea
+                required
+                value={handoverNote}
+                onChange={(event) => setHandoverNote(event.target.value)}
+              />
+            </label>
+            {handoverInvite && (
+              <div className="handover-invite-result">
+                <strong>Single-use day commander invite</strong>
+                <p>{handoverInvite.url}</p>
+                <p>Radio code: {handoverInvite.code}</p>
+              </div>
+            )}
+            {commandError && <p className="command-dialog-error">{commandError}</p>}
+            <div className="command-dialog-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setHandoverDialogOpen(false)}
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={!handoverTarget || commandBusy}
+              >
+                {commandBusy ? 'Sending…' : 'Send handover'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {inviteSheetOpen && canManageInvites && (
         <Suspense fallback={<div className="invite-sheet-loading">Loading invite tools…</div>}>
           <InvitePeopleSheet
             incidentId={incidentId}

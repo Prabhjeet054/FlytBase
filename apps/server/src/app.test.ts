@@ -102,8 +102,8 @@ describe('GET /health', () => {
       [createHash('sha256').update(token).digest('hex'), session],
       [createHash('sha256').update(otherToken).digest('hex'), otherSession],
     ]);
-    const findFirst = vi.fn(async ({ where }: { where: { tokenHash: string } }) =>
-      sessions.get(where.tokenHash) ?? null,
+    const findFirst = vi.fn(
+      async ({ where }: { where: { tokenHash: string } }) => sessions.get(where.tokenHash) ?? null,
     );
     const updateMany = vi.fn(async () => ({ count: 1 }));
     const prisma = {
@@ -155,7 +155,6 @@ describe('GET /health', () => {
       expect.objectContaining({
         where: {
           tokenHash: createHash('sha256').update(token).digest('hex'),
-          revokedAt: null,
         },
         include: { participant: true, incident: true },
       }),
@@ -243,5 +242,109 @@ describe('GET /health', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(io.sockets.sockets.has(authorizedSocketId)).toBe(false);
+  });
+
+  it('delivers the close event and disconnects everyone except the transferred owner', async () => {
+    const incidentId = '8205bd02-634e-41de-bfc4-5a4ec8ea6a40';
+    const oldOwnerId = '35c8b329-995d-4094-bbda-ddc46d41ac34';
+    const nextOwnerId = '61a7043e-f4b4-4bd0-8d83-efc4a5fa1437';
+    const fieldId = '6f800c52-5852-4c65-99a2-1c0861e23a4c';
+    const tokens = ['old-owner-token', 'next-owner-token', 'field-token'];
+    const incident = { id: incidentId, status: 'active', ownerParticipantId: oldOwnerId };
+    const sessionRows = tokens.map((token, index) => {
+      const participantId = [oldOwnerId, nextOwnerId, fieldId][index]!;
+      return [
+        createHash('sha256').update(token).digest('hex'),
+        {
+          id: `session-${index}`,
+          incidentId,
+          participantId,
+          revokedAt: null,
+          participant: {
+            id: participantId,
+            leftAt: null,
+            role: index === 0 ? 'owner' : 'field',
+          },
+          incident,
+        },
+      ] as const;
+    });
+    const sessionRowsByHash = new Map(sessionRows);
+    const prisma = {
+      session: {
+        findFirst: vi.fn(
+          async ({ where }: { where: { tokenHash: string } }) =>
+            sessionRowsByHash.get(where.tokenHash) ?? null,
+        ),
+      },
+      participant: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    } as unknown as PrismaClient;
+    const emitter = new EventEmitter();
+    const eventStore = {
+      append: vi.fn(async () => undefined),
+      emitter,
+    } as unknown as EventStore;
+    const { app } = await buildApp({ config, prisma, eventStore });
+    apps.push(app);
+    const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
+    const connect = (token: string) => {
+      const socket = connectSocket(baseUrl, {
+        auth: { sessionToken: token },
+        transports: ['websocket'],
+        reconnection: false,
+        timeout: 2_000,
+      });
+      sockets.push(socket);
+      return socket;
+    };
+    const waitForConnection = (socket: ReturnType<typeof connect>) =>
+      new Promise<void>((resolve, reject) => {
+        socket.once('connect', resolve);
+        socket.once('connect_error', reject);
+      });
+    const oldOwner = connect(tokens[0]!);
+    const nextOwner = connect(tokens[1]!);
+    const field = connect(tokens[2]!);
+    await Promise.all([oldOwner, nextOwner, field].map(waitForConnection));
+
+    const transferEvent: IncidentEvent = {
+      seq: 1,
+      incidentId,
+      type: 'ownership.transferred',
+      actor: { kind: 'participant', id: nextOwnerId },
+      occurredAt: 1,
+      recordedAt: 1,
+      prevHash: '',
+      hash: 'b'.repeat(64),
+      payload: { fromParticipantId: oldOwnerId, toParticipantId: nextOwnerId },
+    };
+    emitter.emit('appended', transferEvent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const endedEvent: IncidentEvent = {
+      seq: 2,
+      incidentId,
+      type: 'incident.ended',
+      actor: { kind: 'participant', id: nextOwnerId },
+      occurredAt: 2,
+      recordedAt: 2,
+      prevHash: transferEvent.hash,
+      hash: 'c'.repeat(64),
+      payload: { endedAt: 2, closedBy: 'Day commander' },
+    };
+    const ownerReceivedEnd = new Promise<IncidentEvent>((resolve) =>
+      nextOwner.once('incident-event', resolve),
+    );
+    const oldOwnerDisconnected = new Promise<void>((resolve) =>
+      oldOwner.once('disconnect', () => resolve()),
+    );
+    const fieldDisconnected = new Promise<void>((resolve) =>
+      field.once('disconnect', () => resolve()),
+    );
+    emitter.emit('appended', endedEvent);
+    await Promise.all([ownerReceivedEnd, oldOwnerDisconnected, fieldDisconnected]);
+
+    expect(nextOwner.connected).toBe(true);
+    expect(oldOwner.connected).toBe(false);
+    expect(field.connected).toBe(false);
   });
 });

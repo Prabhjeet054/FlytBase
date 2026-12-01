@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  ApiError,
   getIncidentSessionToken,
   getLastIncidentSessionToken,
   joinIncident,
@@ -91,7 +92,25 @@ export function JoinPage() {
   }
 
   const preview = previewQuery.data;
+  const incidentClosed =
+    previewQuery.error instanceof ApiError &&
+    previewQuery.error.status === 410 &&
+    previewQuery.error.message.includes('incident is no longer active');
   const typeIcon = preview ? (typeIcons[preview.incident.type] ?? 'radio') : 'radio';
+
+  if (incidentClosed) {
+    return (
+      <main className="incident-closed-screen" role="alert">
+        <div className="incident-closed-card">
+          <span className="incident-closed-icon">
+            <Icon name="close" size={24} />
+          </span>
+          <h1>Incident closed</h1>
+          <p>This incident is no longer active. This invite cannot be used to join.</p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="join-page">

@@ -1,14 +1,57 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
+import { getIncidentReview } from '../api';
 import { Icon } from '../components/Icon';
 import { ThemeToggle } from '../components/ThemeToggle';
 
+function formatDuration(startedAt: number, endedAt: number) {
+  const totalSeconds = Math.max(0, Math.floor((endedAt - startedAt) / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  return `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
+}
+
+function formatEventTitle(type: string) {
+  return type
+    .split(/[._]/)
+    .map((word) => `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`)
+    .join(' ');
+}
+
 export default function ReviewPage() {
-  const { incidentId = 'north-ridge-042' } = useParams();
+  const { incidentId = '' } = useParams();
+  const reviewQuery = useQuery({
+    queryKey: ['incident-review', incidentId],
+    queryFn: () => getIncidentReview(incidentId),
+    enabled: Boolean(incidentId),
+    retry: false,
+  });
+
+  if (reviewQuery.isPending) {
+    return <main className="incident-loading">Loading incident review…</main>;
+  }
+  if (!reviewQuery.data) {
+    return (
+      <main className="incident-loading" role="alert">
+        {reviewQuery.error instanceof Error
+          ? reviewQuery.error.message
+          : 'Incident review is unavailable.'}
+      </main>
+    );
+  }
+
+  const { incident, events, participants, participantCount, teamCount, serverTime } =
+    reviewQuery.data;
+  const endedAt = incident.endedAt ?? serverTime;
+  const participantNames = new Map(
+    participants.map((participant) => [participant.id, participant]),
+  );
+  const timeline = [...events].reverse();
 
   return (
     <main className="review-page">
       <header className="workspace-header review-header">
-        <Link className="brand-lockup" to="/ops/incidents/north-ridge-042">
+        <Link className="brand-lockup" to={`/ops/incidents/${incidentId}`}>
           <span className="brand-mark">
             <Icon name="radio" size={20} />
           </span>
@@ -19,12 +62,12 @@ export default function ReviewPage() {
         <div className="review-header-label">
           <span className="eyebrow">INCIDENT REVIEW</span>
           <span>
-            North Ridge Search &amp; Rescue <span className="review-id">/ {incidentId}</span>
+            {incident.title} <span className="review-id">/ {incidentId}</span>
           </span>
         </div>
         <div className="header-controls">
           <span className="review-readonly">
-            <Icon name="shield" size={15} /> Operator view
+            <Icon name="shield" size={15} /> Operator view · read only
           </span>
           <ThemeToggle />
         </div>
@@ -35,7 +78,9 @@ export default function ReviewPage() {
             <p className="eyebrow">AFTER-ACTION REVIEW</p>
             <h1>Incident timeline</h1>
             <p className="review-subtitle">
-              A chronological record of the shared incident picture.
+              {incident.status === 'ended'
+                ? 'A chronological record of the closed incident.'
+                : 'Read-only timeline for the active incident.'}
             </p>
           </div>
           <button className="button button-outline" type="button" onClick={() => window.print()}>
@@ -45,22 +90,26 @@ export default function ReviewPage() {
         <div className="review-summary-grid">
           <article className="summary-card">
             <span>Duration</span>
-            <strong>01h 18m</strong>
-            <small>Closed 14:26 local</small>
+            <strong>{formatDuration(incident.createdAt, endedAt)}</strong>
+            <small>
+              {incident.status === 'ended'
+                ? `Closed ${new Date(endedAt).toLocaleString()}`
+                : 'Incident active'}
+            </small>
           </article>
           <article className="summary-card">
             <span>Responders</span>
-            <strong>08</strong>
-            <small>Across 3 teams</small>
+            <strong>{String(participantCount).padStart(2, '0')}</strong>
+            <small>Across {teamCount} teams</small>
           </article>
           <article className="summary-card">
             <span>Drone flights</span>
-            <strong>02</strong>
-            <small>Both returned safely</small>
+            <strong>—</strong>
+            <small>Flight review unavailable</small>
           </article>
           <article className="summary-card">
             <span>Timeline events</span>
-            <strong>36</strong>
+            <strong>{String(events.length).padStart(2, '0')}</strong>
             <small>Verified event log</small>
           </article>
         </div>
@@ -69,51 +118,48 @@ export default function ReviewPage() {
             <span>EVENT LOG</span>
             <span>ALL TIMES LOCAL</span>
           </div>
-          {[
-            [
-              '14:26:09',
-              'Incident closed',
-              'Operator · A. Morgan',
-              'The search sector was cleared and all teams checked in.',
-            ],
-            [
-              '14:12:34',
-              'Team Alpha checked in',
-              'R. Chen · Field team',
-              'All members accounted for at the west trailhead.',
-            ],
-            [
-              '13:48:02',
-              'Search area updated',
-              'Operator · A. Morgan',
-              'Sector 03 boundary adjusted after visual confirmation.',
-            ],
-            [
-              '13:31:18',
-              'Drone 02 shared a live view',
-              'UAV 02 · North ridge',
-              'Live imagery available to incident participants.',
-            ],
-            [
-              '13:08:45',
-              'Incident opened',
-              'Operator · A. Morgan',
-              'North Ridge Search & Rescue · North Ridge sector.',
-            ],
-          ].map(([time, title, author, detail]) => (
-            <article className="review-event" key={time}>
-              <time>{time}</time>
-              <span className="review-event-dot" />
-              <div>
-                <h2>{title}</h2>
-                <p className="review-event-author">{author}</p>
-                <p>{detail}</p>
-              </div>
-              <span className="verified-mark">
-                <Icon name="check" size={14} /> Verified
-              </span>
-            </article>
-          ))}
+          {timeline.length === 0 ? (
+            <p className="review-subtitle">No events recorded.</p>
+          ) : (
+            timeline.map((event) => {
+              const actor =
+                event.actor.kind === 'participant'
+                  ? (participantNames.get(event.actor.id)?.displayName ?? 'Participant')
+                  : event.actor.kind;
+              let detail = JSON.stringify(event.payload);
+              if (event.type === 'handover.note') detail = event.payload.note;
+              if (event.type === 'incident.ended') detail = `Closed by ${event.payload.closedBy}.`;
+              if (event.type === 'ownership.transferred') {
+                const from =
+                  participantNames.get(event.payload.fromParticipantId)?.displayName ??
+                  'Previous commander';
+                const to =
+                  participantNames.get(event.payload.toParticipantId)?.displayName ??
+                  'New commander';
+                detail = `Command handed from ${from} to ${to}.`;
+              }
+              return (
+                <article className="review-event" key={event.seq}>
+                  <time>
+                    {new Date(event.recordedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </time>
+                  <span className="review-event-dot" />
+                  <div>
+                    <h2>{formatEventTitle(event.type)}</h2>
+                    <p className="review-event-author">{actor}</p>
+                    <p>{detail}</p>
+                  </div>
+                  <span className="verified-mark">
+                    <Icon name="check" size={14} /> Verified
+                  </span>
+                </article>
+              );
+            })
+          )}
         </div>
       </section>
       <footer className="review-footer">

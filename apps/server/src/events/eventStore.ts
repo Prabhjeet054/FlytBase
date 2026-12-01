@@ -44,6 +44,17 @@ export class EventStore {
     occurredAt: number,
     payload: unknown,
   ): Promise<IncidentEvent> {
+    return this.appendAnd(incidentId, type, actor, occurredAt, payload);
+  }
+
+  async appendAnd(
+    incidentId: string,
+    type: IncidentEventType,
+    actor: Actor,
+    occurredAt: number,
+    payload: unknown,
+    sideEffect?: (tx: Prisma.TransactionClient, event: IncidentEvent) => Promise<void>,
+  ): Promise<IncidentEvent> {
     if (!isIncidentEventType(type)) {
       throw new EventRejected('unknown_type', `Unknown event type ${type}`);
     }
@@ -57,14 +68,17 @@ export class EventStore {
 
     const event = await this.withSerializableRetry(() =>
       this.prisma.$transaction(
-        (tx) =>
-          this.appendLocked(tx, {
+        async (tx) => {
+          const appended = await this.appendLocked(tx, {
             incidentId,
             type,
             actor: actorParsed.data,
             occurredAt,
             payload: payloadParsed.data,
-          }),
+          });
+          await sideEffect?.(tx, appended);
+          return appended;
+        },
         {
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           maxWait: 20_000,

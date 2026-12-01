@@ -4,7 +4,6 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 import { recordPosition } from '../positions/recordPosition.js';
-import { EventRejected } from './errors.js';
 import { EventStore } from './eventStore.js';
 import { OPERATOR_ACTOR_ID } from './policy.js';
 
@@ -150,6 +149,7 @@ describe('EventStore against Postgres', () => {
 
     await store.append(incidentId, 'incident.ended', { kind: 'system', id: 'system' }, now, {
       endedAt: now,
+      closedBy: 'Operator',
     });
     await expect(
       store.append(incidentId, 'invite.revoked', { kind: 'system', id: 'system' }, now, {

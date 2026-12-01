@@ -1,3 +1,5 @@
+import type { IncidentEvent } from '@lir/shared';
+
 export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(
   /\/$/,
   '',
@@ -80,6 +82,28 @@ export interface CreatedIncidentInvite {
   serverTime: number;
 }
 
+export interface PendingHandover {
+  id: string;
+  note: string;
+  createdAt: number;
+  fromParticipantId: string;
+  fromDisplayName: string;
+}
+
+export interface IncidentReview {
+  incident: IncidentSummary;
+  events: IncidentEvent[];
+  participantCount: number;
+  teamCount: number;
+  participants: Array<{
+    id: string;
+    displayName: string;
+    organization: string;
+    role: string;
+  }>;
+  serverTime: number;
+}
+
 export interface JoinPreview {
   incident: Pick<IncidentSummary, 'id' | 'title' | 'type'>;
   inviterOrganization: string;
@@ -135,6 +159,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    cache: 'no-store',
     credentials: 'include',
     headers,
   });
@@ -223,7 +248,7 @@ export function getIncidentInvites(incidentId: string, sessionToken: string) {
 export function createIncidentInvite(
   incidentId: string,
   sessionToken: string,
-  input: { label?: string },
+  input: { label?: string; maxUses?: number; defaultRole?: string },
 ) {
   return request<CreatedIncidentInvite>(
     `/api/incidents/${encodeURIComponent(incidentId)}/invites`,
@@ -233,6 +258,54 @@ export function createIncidentInvite(
       body: JSON.stringify(input),
     },
   );
+}
+
+export function endIncident(incidentId: string, sessionToken: string) {
+  return request<{ incident: IncidentSummary; closedBy: string }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/end`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ confirmation: 'END' }),
+    },
+  );
+}
+
+export function createHandover(
+  incidentId: string,
+  sessionToken: string,
+  input: { note: string; targetParticipantId?: string; targetInviteId?: string },
+) {
+  return request<{ handover: { id: string; note: string; createdAt: number } }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/handovers`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function getPendingHandover(incidentId: string, sessionToken: string) {
+  return request<{ handover: PendingHandover | null }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/handovers/pending`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function acceptHandover(incidentId: string, handoverId: string, sessionToken: string) {
+  return request<{ accepted: true; transferredAt: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/handovers/${encodeURIComponent(handoverId)}/accept`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export function getIncidentReview(incidentId: string) {
+  return request<IncidentReview>(`/api/ops/incidents/${encodeURIComponent(incidentId)}/review`);
 }
 
 export function revokeIncidentInvite(incidentId: string, inviteId: string, sessionToken: string) {
@@ -319,6 +392,13 @@ export function getIncidentState(id: string, sessionToken: string) {
 export function getIncidentDrones(id: string, sessionToken: string) {
   return request<{ drones: IncidentDrone[]; serverTime: number }>(
     `/api/incidents/${encodeURIComponent(id)}/drones`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function getIncidentEvents(id: string, sessionToken: string) {
+  return request<{ events: IncidentEvent[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(id)}/events`,
     { headers: { authorization: `Bearer ${sessionToken}` } },
   );
 }

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import Fastify, { type HTTPMethods } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
@@ -41,6 +41,9 @@ const routeContracts: RouteContract[] = [
   { method: 'DELETE', url: '/api/incidents/:id/invites/:inviteId', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/media/:mediaId/url' },
   { method: 'POST', url: '/api/incidents/:id/end', ownerOnly: true },
+  { method: 'POST', url: '/api/incidents/:id/handovers', ownerOnly: true },
+  { method: 'GET', url: '/api/incidents/:id/handovers/pending' },
+  { method: 'POST', url: '/api/incidents/:id/handovers/:handoverId/accept' },
   { method: 'POST', url: '/api/incidents/:id/teams', ownerOnly: true },
   { method: 'PATCH', url: '/api/incidents/:id/participants/:participantId/team', ownerOnly: true },
   { method: 'PATCH', url: '/api/incidents/:id/participants/:participantId/role', ownerOnly: true },
@@ -50,6 +53,7 @@ const routeContracts: RouteContract[] = [
   { method: 'GET', url: '/api/incidents/:id' },
   { method: 'GET', url: '/api/incidents/:id/state' },
   { method: 'GET', url: '/api/incidents/:id/drones' },
+  { method: 'GET', url: '/api/incidents/:id/events' },
   { method: 'POST', url: '/api/incidents/:id/join-metric' },
   { method: 'POST', url: '/api/incidents/:id/positions' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
@@ -89,6 +93,7 @@ function urlFor(template: string, incidentId: string): string {
     id: incidentId,
     inviteId: '79b2a805-e1df-4bc8-b9f0-978cc7633a9d',
     mediaId,
+    handoverId: 'aa5ac055-3573-4f90-b2d7-8fd90f0537b1',
     participantId: fieldParticipantId,
     siteId: 'chemical-site',
   };
@@ -112,12 +117,21 @@ function expectedRouteKeys(): string[] {
 
 function createAuthorizationApp() {
   const sessions = new Map([
-    [createHash('sha256').update(sessionAToken).digest('hex'), session(sessionAId, incidentA, ownerParticipantId, 'owner')],
-    [createHash('sha256').update(sessionBToken).digest('hex'), session(sessionBId, incidentB, 'ad31279c-ff06-4ad9-9031-d9fa6f52c26a', 'owner')],
-    [createHash('sha256').update(fieldToken).digest('hex'), session(fieldSessionId, incidentA, fieldParticipantId, 'field')],
+    [
+      createHash('sha256').update(sessionAToken).digest('hex'),
+      session(sessionAId, incidentA, ownerParticipantId, 'owner'),
+    ],
+    [
+      createHash('sha256').update(sessionBToken).digest('hex'),
+      session(sessionBId, incidentB, 'ad31279c-ff06-4ad9-9031-d9fa6f52c26a', 'owner'),
+    ],
+    [
+      createHash('sha256').update(fieldToken).digest('hex'),
+      session(fieldSessionId, incidentA, fieldParticipantId, 'field'),
+    ],
   ]);
-  const sessionFindFirst = vi.fn(async ({ where }: { where: { tokenHash: string } }) =>
-    sessions.get(where.tokenHash) ?? null,
+  const sessionFindFirst = vi.fn(
+    async ({ where }: { where: { tokenHash: string } }) => sessions.get(where.tokenHash) ?? null,
   );
   const droneFindMany = vi.fn(async () => [
     { id: 'bca7f575-3e89-45e8-a881-2a7eaee7583d', name: 'Unattached simulator drone' },
@@ -141,12 +155,10 @@ function createAuthorizationApp() {
       url: route.url,
     });
   });
-  registerApiRoutes(
-    app,
-    config,
-    prisma,
-    { append: vi.fn(), emitter: new EventEmitter() } as unknown as EventStore,
-  );
+  registerApiRoutes(app, config, prisma, {
+    append: vi.fn(),
+    emitter: new EventEmitter(),
+  } as unknown as EventStore);
 
   return { app, prisma, registeredRoutes, sessionFindFirst, droneFindMany };
 }
@@ -203,12 +215,12 @@ describe('incident authorization matrix', () => {
     const ownerOnlyRoutes = incidentRoutes().filter((route) =>
       routeContracts.some(
         (contract) =>
-          contract.ownerOnly &&
-          route.method === contract.method &&
-          route.url === contract.url,
+          contract.ownerOnly && route.method === contract.method && route.url === contract.url,
       ),
     );
-    expect(ownerOnlyRoutes).toHaveLength(routeContracts.filter(({ ownerOnly }) => ownerOnly).length);
+    expect(ownerOnlyRoutes).toHaveLength(
+      routeContracts.filter(({ ownerOnly }) => ownerOnly).length,
+    );
 
     for (const route of ownerOnlyRoutes) {
       const response = await built.app.inject({
