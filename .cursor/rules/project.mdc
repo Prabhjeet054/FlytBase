@@ -1,0 +1,16 @@
+---
+description: Live Incident Response project rules
+alwaysApply: true
+---
+
+# Live Incident Response
+
+1. Read `docs/ARCHITECTURE.md` before changing architecture.
+2. All cross-app types and Zod schemas live in `packages/shared`. Never duplicate a type.
+3. Every state change on the server is written as an event via the EventStore. No direct table writes for incident data outside it.
+4. Never compute data age with raw `Date.now()` on the client; use the clock-sync helper (`serverNow()`).
+5. Every UI element showing live data must render a `<FreshnessBadge>` or a freshness style.
+6. Mobile first: design for 360px wide first, touch targets >= 44px.
+7. Every feature ships with tests (Vitest for logic, Playwright for flows).
+8. No secrets in code. Read config from env through a validated config module.
+9. Prefer small files (< 300 lines) and named exports.

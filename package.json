@@ -1,0 +1,27 @@
+{
+  "name": "live-incident",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.14.0",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web,simulator -c blue,green,magenta \"pnpm --filter @lir/server dev\" \"pnpm --filter @lir/web dev\" \"pnpm --filter @lir/simulator dev\"",
+    "build": "pnpm -r build",
+    "lint": "eslint . && prettier --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:e2e": "echo 'Playwright e2e will be added later. See e2e/README.md'"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.0.7",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

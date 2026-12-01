@@ -1,0 +1,8 @@
+dist
+node_modules
+coverage
+pnpm-lock.yaml
+.pnpm-store
+data
+playwright-report
+test-results
