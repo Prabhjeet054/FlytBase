@@ -26,6 +26,10 @@ export type BuiltApp = {
   io: Server;
 };
 
+const HEARTBEAT_INTERVAL_MS = 5_000;
+const HEARTBEAT_TIMEOUT_MS = 15_000;
+const DISCONNECT_EVENT_DEBOUNCE_MS = 15_000;
+
 export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   const app = Fastify({
     logger: {
@@ -49,6 +53,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
   await app.register(cors, {
     credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
     origin(origin, callback) {
       callback(null, origin === config.PUBLIC_BASE_URL);
     },
@@ -109,19 +114,173 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
   io.on('connection', (socket) => {
     const incidentId = socket.data.incidentId;
-    if (typeof incidentId === 'string') {
-      void socket.join(`incident:${incidentId}`);
-    } else {
+    const participantId = socket.data.participantId;
+    if (typeof incidentId !== 'string' || typeof participantId !== 'string') {
       socket.disconnect(true);
+      return;
     }
+
+    void socket.join(`incident:${incidentId}`);
+
+    const connectedSockets = participantSockets.get(participantId) ?? new Set<string>();
+    const alreadyConnected = connectedSockets.size > 0;
+    const pendingDisconnect = disconnectTimers.get(participantId);
+    if (pendingDisconnect) {
+      clearTimeout(pendingDisconnect);
+      disconnectTimers.delete(participantId);
+    }
+    connectedSockets.add(socket.id);
+    participantSockets.set(participantId, connectedSockets);
+
+    const shouldEmitConnected = !alreadyConnected;
+    void queuePresenceOperation(participantId, async () => {
+      if (removedParticipants.has(participantId) || endedIncidents.has(incidentId)) {
+        socket.disconnect(true);
+        return;
+      }
+      const now = Date.now();
+      const updated = await prisma.participant.updateMany({
+        where: { id: participantId, incidentId, leftAt: null },
+        data: {
+          presenceStatus: 'connected',
+          lastHeartbeatAt: BigInt(now),
+          lastSeenAt: BigInt(now),
+        },
+      });
+      if (updated.count === 0) {
+        socket.disconnect(true);
+        return;
+      }
+      if (shouldEmitConnected && participantEventStatus.get(participantId) !== 'connected') {
+        await eventStore.append(
+          incidentId,
+          'participant.connected',
+          { kind: 'participant', id: participantId },
+          now,
+          { participantId, at: now },
+        );
+        participantEventStatus.set(participantId, 'connected');
+      }
+    });
+
+    let lastHeartbeatAt = Date.now();
+    socket.on('heartbeat', (payload: unknown) => {
+      lastHeartbeatAt = Date.now();
+      const batteryPercent = heartbeatBatteryPercent(payload);
+      void queuePresenceOperation(participantId, async () => {
+        const updated = await prisma.participant.updateMany({
+          where: { id: participantId, incidentId, leftAt: null },
+          data: {
+            presenceStatus: 'connected',
+            lastHeartbeatAt: BigInt(lastHeartbeatAt),
+            lastSeenAt: BigInt(lastHeartbeatAt),
+            ...(batteryPercent === undefined ? {} : { batteryPercent }),
+          },
+        });
+        if (updated.count === 0) socket.disconnect(true);
+      });
+    });
+
+    const heartbeatWatch = setInterval(() => {
+      if (Date.now() - lastHeartbeatAt > HEARTBEAT_TIMEOUT_MS) socket.disconnect(true);
+    }, HEARTBEAT_INTERVAL_MS);
+    socket.once('disconnect', () => {
+      clearInterval(heartbeatWatch);
+      const remainingSockets = participantSockets.get(participantId);
+      remainingSockets?.delete(socket.id);
+      if (remainingSockets && remainingSockets.size > 0) return;
+      participantSockets.delete(participantId);
+      if (closing || removedParticipants.has(participantId) || endedIncidents.has(incidentId))
+        return;
+
+      const timer = setTimeout(() => {
+        if (disconnectTimers.get(participantId) === timer) {
+          disconnectTimers.delete(participantId);
+        }
+        if (
+          closing ||
+          participantSockets.get(participantId)?.size ||
+          removedParticipants.has(participantId) ||
+          endedIncidents.has(incidentId)
+        ) {
+          return;
+        }
+        void queuePresenceOperation(participantId, async () => {
+          if (
+            participantSockets.get(participantId)?.size ||
+            removedParticipants.has(participantId) ||
+            endedIncidents.has(incidentId)
+          ) {
+            return;
+          }
+          const participant = await prisma.participant.findFirst({
+            where: { id: participantId, incidentId },
+            select: { leftAt: true },
+          });
+          if (!participant || participant.leftAt !== null) return;
+          if (participantEventStatus.get(participantId) === 'disconnected') return;
+          const at = Date.now();
+          await eventStore.append(
+            incidentId,
+            'participant.disconnected',
+            { kind: 'participant', id: participantId },
+            at,
+            { participantId, at },
+          );
+          participantEventStatus.set(participantId, 'disconnected');
+        });
+      }, DISCONNECT_EVENT_DEBOUNCE_MS);
+      disconnectTimers.set(participantId, timer);
+
+      void queuePresenceOperation(participantId, async () => {
+        await prisma.participant.updateMany({
+          where: { id: participantId, incidentId, leftAt: null },
+          data: { presenceStatus: 'disconnected' },
+        });
+      });
+    });
   });
+
+  const participantSockets = new Map<string, Set<string>>();
+  const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const participantEventStatus = new Map<string, 'connected' | 'disconnected'>();
+  const presenceOperations = new Map<string, Promise<void>>();
+  const removedParticipants = new Set<string>();
+  const endedIncidents = new Set<string>();
+  let closing = false;
+
+  function queuePresenceOperation(participantId: string, operation: () => Promise<void>) {
+    const previous = presenceOperations.get(participantId) ?? Promise.resolve();
+    const queued = previous
+      .catch((error: unknown) => {
+        app.log.error({ err: error, participantId }, 'previous presence update failed');
+      })
+      .then(operation);
+    presenceOperations.set(participantId, queued);
+    void queued.then(
+      () => {
+        if (presenceOperations.get(participantId) === queued) {
+          presenceOperations.delete(participantId);
+        }
+      },
+      (error: unknown) => {
+        app.log.error({ err: error, participantId }, 'presence update failed');
+        if (presenceOperations.get(participantId) === queued) {
+          presenceOperations.delete(participantId);
+        }
+      },
+    );
+    return queued;
+  }
 
   const publishIncidentEvent = (event: IncidentEvent) => {
     io.to(`incident:${event.incidentId}`).emit('incident-event', event);
     if (event.type === 'incident.ended') {
+      endedIncidents.add(event.incidentId);
       io.in(`incident:${event.incidentId}`).disconnectSockets(true);
     }
     if (event.type === 'participant.left') {
+      removedParticipants.add(event.payload.participantId);
       for (const socket of io.sockets.sockets.values()) {
         if (socket.data.participantId === event.payload.participantId) {
           socket.disconnect(true);
@@ -132,11 +291,27 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   eventStore.emitter.on('appended', publishIncidentEvent);
 
   app.addHook('onClose', async () => {
+    closing = true;
+    for (const timer of disconnectTimers.values()) clearTimeout(timer);
+    disconnectTimers.clear();
     eventStore.emitter.off('appended', publishIncidentEvent);
     await io.close();
   });
 
   return { app, io };
+}
+
+function heartbeatBatteryPercent(payload: unknown): number | undefined {
+  if (typeof payload !== 'object' || payload === null || !('batteryPercent' in payload)) {
+    return undefined;
+  }
+  const batteryPercent = payload.batteryPercent;
+  return typeof batteryPercent === 'number' &&
+    Number.isInteger(batteryPercent) &&
+    batteryPercent >= 0 &&
+    batteryPercent <= 100
+    ? batteryPercent
+    : undefined;
 }
 
 function socketSessionToken(

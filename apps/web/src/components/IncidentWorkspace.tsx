@@ -13,10 +13,13 @@ import {
   type IncidentDrone,
   type IncidentStateParticipant,
 } from '../api';
+import type { IncidentEvent } from '@lir/shared';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
 import { IncidentStatusBar } from './IncidentStatusBar';
+import { PeopleRoster } from './PeopleRoster';
+import { connectIncidentSocket } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 
@@ -25,37 +28,6 @@ const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
 
 type WorkspaceMode = 'operator' | 'participant';
 type WorkspaceTab = 'Feed' | 'People' | 'Drones' | 'Messages';
-
-const people = [
-  {
-    initials: 'AM',
-    name: 'Alex Morgan',
-    role: 'Incident lead',
-    state: 'live' as const,
-    color: 'violet',
-  },
-  {
-    initials: 'RC',
-    name: 'Riley Chen',
-    role: 'Team Alpha · Field',
-    state: 'live' as const,
-    color: 'teal',
-  },
-  {
-    initials: 'JM',
-    name: 'Jordan Miles',
-    role: 'Team Alpha · Field',
-    state: 'delayed' as const,
-    color: 'orange',
-  },
-  {
-    initials: 'SK',
-    name: 'Samira Khan',
-    role: 'Team Bravo · Medic',
-    state: 'live' as const,
-    color: 'blue',
-  },
-];
 
 const feedItems = [
   {
@@ -130,6 +102,14 @@ const coachSteps = [
   },
 ];
 
+const rosterEventTypes: IncidentEvent['type'][] = [
+  'participant.joined',
+  'participant.left',
+  'participant.connected',
+  'participant.disconnected',
+  'participant.updated',
+];
+
 function ConnectionBanner() {
   return (
     <div className="connection-banner" role="status">
@@ -167,62 +147,6 @@ function FullScreenAlert({ onClose }: { onClose: () => void }) {
         </button>
       </div>
     </div>
-  );
-}
-
-function PeoplePanel({ participants }: { participants?: IncidentStateParticipant[] }) {
-  const peopleRows =
-    participants?.map((participant, index) => ({
-      initials: participant.displayName
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() ?? '')
-        .join(''),
-      name: participant.displayName,
-      role: `${participant.team ? `${participant.team} · ` : ''}${participant.organization} · ${participant.role}`,
-      state: participant.position ? ('live' as const) : ('unavailable' as const),
-      color: ['violet', 'teal', 'orange', 'blue'][index % 4],
-      joinMs: participant.joinMs,
-      positionSource: participant.position?.source,
-    })) ?? people;
-  return (
-    <section className="panel-section people-panel">
-      <div className="panel-section-heading">
-        <div>
-          <h2>People</h2>
-          <span className="panel-subtitle">{peopleRows.length} responders</span>
-        </div>
-        <button className="icon-button" aria-label="Search people" type="button">
-          <Icon name="search" size={17} />
-        </button>
-      </div>
-      <div className="people-list">
-        {peopleRows.map((person) => (
-          <div className="person-row" key={person.name}>
-            <span className={`avatar avatar-${person.color}`}>
-              {person.initials}
-              <i />
-            </span>
-            <span className="person-copy">
-              <strong>{person.name}</strong>
-              <small>
-                {person.role}
-                {'joinMs' in person && person.joinMs !== null
-                  ? ` · Map in ${(person.joinMs / 1000).toFixed(1)}s`
-                  : ''}
-                {'positionSource' in person && person.positionSource === 'manual'
-                  ? ' · Manual position'
-                  : ''}
-              </small>
-            </span>
-            <FreshnessBadge state={person.state} />
-          </div>
-        ))}
-      </div>
-      <button className="panel-action" type="button">
-        <Icon name="people" size={15} /> View all responders <span>06</span>
-      </button>
-    </section>
   );
 }
 
@@ -341,13 +265,31 @@ function MessagesPanel() {
 function MobileContent({
   tab,
   participants,
+  teams,
   drones,
+  incidentId,
+  incidentLocation,
+  sessionToken,
 }: {
   tab: WorkspaceTab;
   participants?: IncidentStateParticipant[];
+  teams?: Array<{ name: string; capacity: number }>;
   drones: IncidentDrone[];
+  incidentId: string;
+  incidentLocation: { lat: number; lng: number };
+  sessionToken: string | null;
 }) {
-  if (tab === 'People') return <PeoplePanel participants={participants} />;
+  if (tab === 'People') {
+    return (
+      <PeopleRoster
+        incidentId={incidentId}
+        incidentLocation={incidentLocation}
+        participants={participants}
+        teams={teams}
+        sessionToken={sessionToken}
+      />
+    );
+  }
   if (tab === 'Drones') return <DronesPanel drones={drones} />;
   if (tab === 'Messages') return <MessagesPanel />;
   return <FeedPanel />;
@@ -425,6 +367,40 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const joinMetricSent = useRef(false);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
+
+  useEffect(() => {
+    if (!incidentId || !incidentSessionToken) return;
+    const socket = connectIncidentSocket(incidentSessionToken);
+    const sendHeartbeat = () => {
+      if (socket.connected) socket.emit('heartbeat');
+    };
+    const heartbeatTimer = window.setInterval(sendHeartbeat, 5_000);
+    socket.on('connect', sendHeartbeat);
+    socket.on('incident-event', (event: IncidentEvent) => {
+      if (event.incidentId !== incidentId || !rosterEventTypes.includes(event.type)) return;
+      if (event.type === 'participant.joined') {
+        addToast(`${event.payload.displayName} joined the incident.`, 'info');
+      }
+      if (event.type === 'participant.left') {
+        const cachedState = queryClient.getQueryData<{
+          participants: IncidentStateParticipant[];
+        }>(['incident-state', incidentId]);
+        const participant = cachedState?.participants.find(
+          (item) => item.id === event.payload.participantId,
+        );
+        const leftTime = new Date(event.payload.leftAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        addToast(`${participant?.displayName ?? 'A participant'} left the incident at ${leftTime}.`, 'info');
+      }
+      void queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
+    });
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      socket.disconnect();
+    };
+  }, [incidentId, incidentSessionToken, queryClient, addToast]);
 
   const finishCoach = useCallback(() => {
     window.localStorage.setItem('first-map-coach-complete', '1');
@@ -631,7 +607,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
 
       <div className="workspace-body">
         <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
-          <PeoplePanel participants={stateQuery.data?.participants} />
+          <PeopleRoster
+            incidentId={incidentId}
+            incidentLocation={incident.location}
+            participants={stateQuery.data?.participants}
+            teams={stateQuery.data?.teams}
+            sessionToken={incidentSessionToken}
+          />
           <PanelDivider />
           <DronesPanel drones={dronesQuery.data?.drones ?? []} />
           <div className="left-panel-bottom">
@@ -817,7 +799,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               <MobileContent
                 tab={activeTab}
                 participants={stateQuery.data?.participants}
+                teams={stateQuery.data?.teams}
                 drones={dronesQuery.data?.drones ?? []}
+                incidentId={incidentId}
+                incidentLocation={incident.location}
+                sessionToken={incidentSessionToken}
               />
             </div>
           </section>

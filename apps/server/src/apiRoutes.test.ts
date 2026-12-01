@@ -87,8 +87,9 @@ function createTestApp(
   };
   const prisma = {
     $queryRaw: vi.fn(queryRaw ?? (async () => [{ attempts: 1 }])),
-    $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) =>
-      callback(tx),
+    $transaction: vi.fn(
+      async (transaction: ((transaction: typeof tx) => Promise<unknown>) | Promise<unknown>[]) =>
+        typeof transaction === 'function' ? transaction(tx) : Promise.all(transaction),
     ),
     incident: {
       findMany: vi.fn(async () => [incidentRow]),
@@ -97,10 +98,15 @@ function createTestApp(
     invite: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data) },
     participant: {
       findFirst: vi.fn(async () => targetParticipant),
-      update: vi.fn(async ({ data }: { data: { team: string | null } }) => ({
+      update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         ...targetParticipant,
-        team: data.team,
+        ...data,
       })),
+    },
+    incidentTeam: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
     },
     session: {
       findFirst: vi.fn(async () => sessionRecord),
@@ -236,9 +242,16 @@ describe('operator and site API', () => {
       payload: { team: 'Engine 2' },
     });
     expect(assignTeam.statusCode).toBe(403);
+    const assignRole = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incidentId}/participants/${assignedParticipantId}/role`,
+      headers: { authorization: 'Bearer field-session-token' },
+      payload: { role: 'commander' },
+    });
+    expect(assignRole.statusCode).toBe(403);
   });
 
-  it('allows an owner to end an incident and assign a participant team', async () => {
+  it('allows an owner to end an incident and assign participant roles and teams', async () => {
     const { built, append } = createTestApp();
     const { app } = await built;
     apps.push(app);
@@ -254,6 +267,28 @@ describe('operator and site API', () => {
       participant: { id: assignedParticipantId, team: 'Engine 2' },
     });
 
+    const assignRole = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incidentId}/participants/${assignedParticipantId}/role`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: { role: 'operator' },
+    });
+    expect(assignRole.statusCode).toBe(200);
+    expect(assignRole.json()).toMatchObject({
+      participant: { id: assignedParticipantId, role: 'operator' },
+    });
+
+    const createTeam = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/teams`,
+      headers: { authorization: 'Bearer owner-session-token' },
+      payload: { name: 'Crew 1 East' },
+    });
+    expect(createTeam.statusCode).toBe(201);
+    expect(createTeam.json()).toMatchObject({
+      team: { name: 'Crew 1 East', capacity: 4 },
+    });
+
     const ended = await app.inject({
       method: 'POST',
       url: `/api/incidents/${incidentId}/end`,
@@ -267,6 +302,50 @@ describe('operator and site API', () => {
       { kind: 'participant', id: ownerParticipantId },
       expect.any(Number),
       { endedAt: expect.any(Number) },
+    );
+  });
+
+  it('lets a participant leave and revokes their sessions', async () => {
+    const fieldSession: TestSession = {
+      id: 'session-id',
+      incidentId,
+      revokedAt: null,
+      participant: { id: assignedParticipantId, role: 'field', leftAt: null },
+      incident: incidentRow,
+    };
+    const { built, prisma, append } = createTestApp(undefined, fieldSession);
+    const { app } = await built;
+    apps.push(app);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentId}/leave`,
+      headers: { authorization: 'Bearer field-session-token' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ left: true, leftAt: expect.any(Number) });
+    expect(prisma.participant.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: assignedParticipantId },
+        data: expect.objectContaining({ presenceStatus: 'disconnected' }),
+      }),
+    );
+    expect(prisma.session.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          incidentId,
+          participantId: assignedParticipantId,
+          revokedAt: null,
+        },
+        data: { revokedAt: expect.anything() },
+      }),
+    );
+    expect(append).toHaveBeenCalledWith(
+      incidentId,
+      'participant.left',
+      { kind: 'participant', id: assignedParticipantId },
+      expect.any(Number),
+      { participantId: assignedParticipantId, leftAt: expect.any(Number) },
     );
   });
 

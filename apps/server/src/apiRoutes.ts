@@ -87,6 +87,12 @@ const joinMetricBodySchema = z.object({ joinMs: z.number().int().min(0).max(3_60
 const assignTeamBodySchema = z
   .object({ team: z.string().trim().min(1).max(80).nullable() })
   .strict();
+const assignRoleBodySchema = z
+  .object({ role: z.enum(['commander', 'operator', 'field', 'remote', 'observer']) })
+  .strict();
+const createTeamBodySchema = z
+  .object({ name: z.string().trim().min(1).max(80) })
+  .strict();
 const mediaVariantSchema = z.enum(['original', 'thumbnail']).default('original');
 const inlineMediaMimeTypes = new Set([
   'image/avif',
@@ -519,6 +525,31 @@ export function registerApiRoutes(
     },
   });
 
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/teams', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+    handler: async (request, reply) => {
+      const { id } = request.params;
+      const parsed = createTeamBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ message: 'Provide a valid team name.' });
+      const existing = await prisma.incidentTeam.findUnique({
+        where: { incidentId_name: { incidentId: id, name: parsed.data.name } },
+      });
+      if (existing) return reply.code(409).send({ message: 'A team with that name already exists.' });
+      const team = await prisma.incidentTeam.create({
+        data: {
+          id: randomUUID(),
+          incidentId: id,
+          name: parsed.data.name,
+          capacity: 4,
+          createdAt: BigInt(Date.now()),
+        },
+      });
+      return reply.code(201).send({
+        team: { id: team.id, name: team.name, capacity: team.capacity },
+      });
+    },
+  });
+
   app.patch<{ Params: { id: string; participantId: string } }>(
     '/api/incidents/:id/participants/:participantId/team',
     {
@@ -557,6 +588,42 @@ export function registerApiRoutes(
     },
   );
 
+  app.patch<{ Params: { id: string; participantId: string } }>(
+    '/api/incidents/:id/participants/:participantId/role',
+    {
+      preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'commander')],
+      handler: async (request, reply) => {
+        const { id, participantId } = request.params;
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        if (!z.string().uuid().safeParse(participantId).success) {
+          return reply.code(404).send({ message: 'Participant not found.' });
+        }
+        const parsed = assignRoleBodySchema.safeParse(request.body);
+        if (!parsed.success) return reply.code(400).send({ message: 'Provide a valid role.' });
+        const participant = await prisma.participant.findFirst({
+          where: { id: participantId, incidentId: id, leftAt: null },
+        });
+        if (!participant) return reply.code(404).send({ message: 'Participant not found.' });
+        if (participant.role === 'owner') {
+          return reply.code(409).send({ message: 'The incident owner role cannot be changed.' });
+        }
+        const updated = await prisma.participant.update({
+          where: { id: participantId },
+          data: { role: parsed.data.role },
+        });
+        await eventStore.append(
+          id,
+          'participant.updated',
+          { kind: 'participant', id: authorization.participant.id },
+          Date.now(),
+          { participantId, role: parsed.data.role },
+        );
+        return { participant: { id: updated.id, role: updated.role } };
+      },
+    },
+  );
+
   app.delete<{ Params: { id: string; participantId: string } }>(
     '/api/incidents/:id/participants/:participantId',
     {
@@ -579,7 +646,7 @@ export function registerApiRoutes(
         await prisma.$transaction([
           prisma.participant.update({
             where: { id: participantId },
-            data: { leftAt: BigInt(leftAt) },
+            data: { leftAt: BigInt(leftAt), presenceStatus: 'disconnected' },
           }),
           prisma.session.updateMany({
             where: { incidentId: id, participantId, revokedAt: null },
@@ -597,6 +664,37 @@ export function registerApiRoutes(
       },
     },
   );
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/leave', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const leftAt = Date.now();
+      await prisma.$transaction([
+        prisma.participant.update({
+          where: { id: authorization.participant.id },
+          data: { leftAt: BigInt(leftAt), presenceStatus: 'disconnected' },
+        }),
+        prisma.session.updateMany({
+          where: {
+            incidentId: authorization.incident.id,
+            participantId: authorization.participant.id,
+            revokedAt: null,
+          },
+          data: { revokedAt: BigInt(leftAt) },
+        }),
+      ]);
+      await eventStore.append(
+        authorization.incident.id,
+        'participant.left',
+        { kind: 'participant', id: authorization.participant.id },
+        leftAt,
+        { participantId: authorization.participant.id, leftAt },
+      );
+      return { left: true, leftAt };
+    },
+  });
 
   app.get<{ Params: { id: string; mediaId: string } }>('/api/incidents/:id/media/:mediaId', {
     preHandler: async (request, reply) => {
@@ -879,9 +977,9 @@ export function registerApiRoutes(
       const authorization = request.incidentSession;
       if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
       const { id } = request.params;
-      const [participants, participantEvents, positionEvents] = await Promise.all([
+      const [participants, participantEvents, positionEvents, incidentTeams] = await Promise.all([
         prisma.participant.findMany({
-          where: { incidentId: id, leftAt: null },
+          where: { incidentId: id },
           orderBy: { joinedAt: 'asc' },
         }),
         prisma.event.findMany({
@@ -893,6 +991,10 @@ export function registerApiRoutes(
           orderBy: { seq: 'desc' },
           take: 500,
         }),
+        prisma.incidentTeam.findMany({
+          where: { incidentId: id },
+          orderBy: { name: 'asc' },
+        }),
       ]);
       const joinTimes = new Map<string, number>();
       for (const event of participantEvents) {
@@ -901,7 +1003,10 @@ export function registerApiRoutes(
           joinTimes.set(payload.participantId, payload.joinMs);
         }
       }
-      const positions = new Map<string, { lat: number; lng: number; source: 'gps' | 'manual' }>();
+      const positions = new Map<
+        string,
+        { lat: number; lng: number; source: 'gps' | 'manual'; recordedAt: number }
+      >();
       for (const event of positionEvents) {
         const payload = jsonRecord(event.payload);
         if (
@@ -914,11 +1019,23 @@ export function registerApiRoutes(
             lat: payload.lat,
             lng: payload.lng,
             source: payload.source === 'manual' ? 'manual' : 'gps',
+            recordedAt: Number(event.recordedAt),
           });
+        }
+      }
+      const teamsByName = new Map(
+        incidentTeams.map((team) => [team.name, { name: team.name, capacity: team.capacity }]),
+      );
+      for (const participant of participants) {
+        if (participant.team && !teamsByName.has(participant.team)) {
+          teamsByName.set(participant.team, { name: participant.team, capacity: 4 });
         }
       }
       return {
         incident: toIncident(authorization.incident),
+        teams: Array.from(teamsByName.values()).sort((left, right) =>
+          left.name.localeCompare(right.name),
+        ),
         participants: participants.map((participant) => ({
           id: participant.id,
           displayName: participant.displayName,
@@ -926,6 +1043,13 @@ export function registerApiRoutes(
           role: participant.role,
           ...(participant.team ? { team: participant.team } : {}),
           joinedAt: Number(participant.joinedAt),
+          leftAt: participant.leftAt === null ? null : Number(participant.leftAt),
+          presenceStatus: participant.presenceStatus,
+          lastHeartbeatAt:
+            participant.lastHeartbeatAt === null ? null : Number(participant.lastHeartbeatAt),
+          batteryPercent: participant.batteryPercent,
+          deviceKind: participant.deviceKind,
+          lastSeenAt: Number(participant.lastSeenAt),
           joinMs: joinTimes.get(participant.id) ?? null,
           position: positions.get(participant.id) ?? null,
           isSelf: participant.id === authorization.participant.id,

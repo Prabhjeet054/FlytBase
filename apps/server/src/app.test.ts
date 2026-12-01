@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { IncidentEvent } from '@lir/shared';
@@ -93,6 +94,7 @@ describe('GET /health', () => {
       ...session,
       id: '930e6f4a-af57-4efb-9519-77127388bcef',
       incidentId: otherIncidentId,
+      participantId: otherParticipantId,
       participant: { id: otherParticipantId, leftAt: null },
       incident: { id: otherIncidentId, status: 'active' },
     };
@@ -103,11 +105,20 @@ describe('GET /health', () => {
     const findFirst = vi.fn(async ({ where }: { where: { tokenHash: string } }) =>
       sessions.get(where.tokenHash) ?? null,
     );
+    const updateMany = vi.fn(async () => ({ count: 1 }));
     const prisma = {
       $queryRaw: async () => [{ ok: 1 }],
       session: { findFirst },
+      participant: {
+        findFirst: async () => ({ leftAt: null }),
+        updateMany,
+      },
     } as unknown as PrismaClient;
-    const eventStore = new EventStore(prisma);
+    const append = vi.fn(async () => undefined);
+    const eventStore = {
+      append,
+      emitter: new EventEmitter(),
+    } as unknown as EventStore;
     const { app, io } = await buildApp({
       config,
       prisma,
@@ -139,6 +150,7 @@ describe('GET /health', () => {
       authorized.once('connect', resolve);
       authorized.once('connect_error', reject);
     });
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(prisma.session.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -146,6 +158,21 @@ describe('GET /health', () => {
           revokedAt: null,
         },
         include: { participant: true, incident: true },
+      }),
+    );
+    expect(append).toHaveBeenCalledWith(
+      incidentId,
+      'participant.connected',
+      { kind: 'participant', id: participantId },
+      expect.any(Number),
+      { participantId, at: expect.any(Number) },
+    );
+    authorized.emit('heartbeat', { batteryPercent: 78 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: participantId, incidentId, leftAt: null },
+        data: expect.objectContaining({ presenceStatus: 'connected', batteryPercent: 78 }),
       }),
     );
 
@@ -198,5 +225,23 @@ describe('GET /health', () => {
 
     expect(receivedByA.map((event) => event.incidentId)).toEqual([incidentId]);
     expect(receivedByB.map((event) => event.incidentId)).toEqual([otherIncidentId]);
+
+    const leftEvent: IncidentEvent = {
+      ...eventB,
+      type: 'participant.left',
+      payload: { participantId: otherParticipantId, leftAt: 300 },
+    };
+    const otherSocketId = otherIncidentSocket.id;
+    if (!otherSocketId) throw new Error('Expected the second socket to have an id');
+    eventStore.emitter.emit('appended', leftEvent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(io.sockets.sockets.has(otherSocketId)).toBe(false);
+    eventStore.emitter.emit('appended', {
+      ...eventA,
+      type: 'participant.left',
+      payload: { participantId, leftAt: 400 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(io.sockets.sockets.has(authorizedSocketId)).toBe(false);
   });
 });

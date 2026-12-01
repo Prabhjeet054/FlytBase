@@ -1,4 +1,7 @@
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(/\/$/, '');
+export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(
+  /\/$/,
+  '',
+);
 
 export class ApiError extends Error {
   constructor(
@@ -89,9 +92,25 @@ export interface IncidentStateParticipant {
   role: string;
   team?: string;
   joinedAt: number;
+  leftAt: number | null;
+  presenceStatus: 'connected' | 'disconnected';
+  lastHeartbeatAt: number | null;
+  batteryPercent: number | null;
+  deviceKind: 'phone' | 'tablet' | 'desktop';
+  lastSeenAt: number;
   joinMs: number | null;
-  position: { lat: number; lng: number; source: 'gps' | 'manual' } | null;
+  position: {
+    lat: number;
+    lng: number;
+    source: 'gps' | 'manual';
+    recordedAt: number;
+  } | null;
   isSelf: boolean;
+}
+
+export interface IncidentTeam {
+  name: string;
+  capacity: number;
 }
 
 export interface IncidentDrone {
@@ -289,6 +308,7 @@ export function getParticipantIncident(id: string) {
 export function getIncidentState(id: string, sessionToken: string) {
   return request<{
     incident: IncidentSummary;
+    teams: IncidentTeam[];
     participants: IncidentStateParticipant[];
     serverTime: number;
   }>(`/api/incidents/${encodeURIComponent(id)}/state`, {
@@ -322,6 +342,75 @@ export function reportParticipantPosition(
       method: 'POST',
       headers: { authorization: `Bearer ${sessionToken}` },
       body: JSON.stringify({ ...position, capturedAt: Date.now() }),
+    },
+  );
+}
+
+export type ParticipantRole = 'commander' | 'operator' | 'field' | 'remote' | 'observer';
+
+export function createIncidentTeam(incidentId: string, sessionToken: string, name: string) {
+  return request<{ team: { id: string; name: string; capacity: number } }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/teams`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ name }),
+    },
+  );
+}
+
+export function assignParticipantTeam(
+  incidentId: string,
+  participantId: string,
+  sessionToken: string,
+  team: string | null,
+) {
+  return request<{ participant: { id: string; team: string | null } }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/participants/${encodeURIComponent(participantId)}/team`,
+    {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ team }),
+    },
+  );
+}
+
+export function assignParticipantRole(
+  incidentId: string,
+  participantId: string,
+  sessionToken: string,
+  role: ParticipantRole,
+) {
+  return request<{ participant: { id: string; role: ParticipantRole } }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/participants/${encodeURIComponent(participantId)}/role`,
+    {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ role }),
+    },
+  );
+}
+
+export function removeIncidentParticipant(
+  incidentId: string,
+  participantId: string,
+  sessionToken: string,
+) {
+  return request<{ removed: true }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/participants/${encodeURIComponent(participantId)}`,
+    {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${sessionToken}` },
+    },
+  );
+}
+
+export function leaveIncident(incidentId: string, sessionToken: string) {
+  return request<{ left: true; leftAt: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/leave`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
     },
   );
 }

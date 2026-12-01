@@ -310,7 +310,11 @@ describe('operator API against Postgres', () => {
         expect.objectContaining({
           id: joinedBody.participant.id,
           joinMs: 1250,
-          position: { lat: 37.41, lng: -121.91, source: 'manual' },
+          position: expect.objectContaining({
+            lat: 37.41,
+            lng: -121.91,
+            source: 'manual',
+          }),
         }),
       ]),
     );
@@ -591,5 +595,125 @@ describe('operator API against Postgres', () => {
     } finally {
       await unlink(absoluteMediaPath);
     }
+  });
+
+  it('creates teams, updates roster roles, and persists participant leave state', async ({ skip }) => {
+    if (!prisma || !built) skip();
+    const { app } = built!;
+    const operatorLogin = await app.inject({
+      method: 'POST',
+      url: '/api/ops/login',
+      payload: { passcode: config.OPERATOR_PASSCODE },
+    });
+    const operatorCookie = operatorLogin.headers['set-cookie'];
+    if (typeof operatorCookie !== 'string') throw new Error('Expected operator session cookie');
+    const createdIncident = await app.inject({
+      method: 'POST',
+      url: '/api/ops/incidents',
+      headers: { cookie: operatorCookie.split(';', 1)[0] },
+      payload: {
+        title: `People roster ${randomUUID()}`,
+        type: 'fire',
+        location: { lat: 1, lng: 2 },
+      },
+    });
+    expect(createdIncident.statusCode).toBe(201);
+    const { incident, ownerSessionToken } = createdIncident.json<{
+      incident: { id: string };
+      ownerSessionToken: string;
+    }>();
+    const inviteResponse = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/invites`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { label: 'Roster test' },
+    });
+    expect(inviteResponse.statusCode).toBe(201);
+    const inviteToken = new URL(inviteResponse.json<{ url: string }>().url).pathname
+      .split('/')
+      .at(-1);
+    if (!inviteToken) throw new Error('Expected invite token');
+    const joined = await app.inject({
+      method: 'POST',
+      url: '/api/join',
+      payload: {
+        token: inviteToken,
+        displayName: 'Roster responder',
+        organization: 'Police',
+        role: 'field',
+      },
+    });
+    expect(joined.statusCode).toBe(201);
+    const { participant, sessionToken } = joined.json<{
+      participant: { id: string };
+      sessionToken: string;
+    }>();
+
+    const createdTeam = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/teams`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { name: 'Crew 1 East' },
+    });
+    expect(createdTeam.statusCode).toBe(201);
+    const assignedTeam = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incident.id}/participants/${participant.id}/team`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { team: 'Crew 1 East' },
+    });
+    expect(assignedTeam.statusCode).toBe(200);
+    const assignedRole = await app.inject({
+      method: 'PATCH',
+      url: `/api/incidents/${incident.id}/participants/${participant.id}/role`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+      payload: { role: 'operator' },
+    });
+    expect(assignedRole.statusCode).toBe(200);
+    const roster = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/state`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+    });
+    expect(roster.json()).toMatchObject({
+      teams: [{ name: 'Crew 1 East', capacity: 4 }],
+      participants: expect.arrayContaining([
+        expect.objectContaining({
+          id: participant.id,
+          role: 'operator',
+          team: 'Crew 1 East',
+          leftAt: null,
+          presenceStatus: 'disconnected',
+        }),
+      ]),
+    });
+
+    const left = await app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incident.id}/leave`,
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    expect(left.statusCode).toBe(200);
+    expect(left.json()).toMatchObject({ left: true });
+    const leftRoster = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/state`,
+      headers: { authorization: `Bearer ${ownerSessionToken}` },
+    });
+    expect(leftRoster.json().participants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: participant.id,
+          leftAt: expect.any(Number),
+          presenceStatus: 'disconnected',
+        }),
+      ]),
+    );
+    const revokedSession = await app.inject({
+      method: 'GET',
+      url: `/api/incidents/${incident.id}/state`,
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    expect(revokedSession.statusCode).toBe(401);
   });
 });

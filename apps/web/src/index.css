@@ -3898,6 +3898,285 @@ input:focus-visible {
   line-height: 1.15;
 }
 
+.people-roster {
+  min-width: 0;
+}
+
+.roster-create-team {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.roster-filters {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.roster-filters button {
+  min-height: 44px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  color: var(--text-secondary);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.roster-filters button.selected {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--panel-raised);
+}
+
+.roster-create-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-raised);
+}
+
+.roster-create-form label,
+.person-action-menu label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.roster-create-form > div {
+  display: flex;
+  gap: 8px;
+}
+
+.roster-create-form input,
+.person-action-menu select {
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
+  padding: 0 10px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font: inherit;
+}
+
+.roster-create-form .button {
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+.roster-team-counts {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.roster-team-chip {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  color: var(--text-secondary);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--panel-raised);
+  font-size: 12px;
+}
+
+.roster-team-chip small {
+  color: var(--text-muted);
+  font-size: inherit;
+}
+
+.roster-list {
+  gap: 10px;
+}
+
+.roster-organization > h3,
+.roster-left-group > h3 {
+  margin: 6px 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.roster-team-group > h4 {
+  margin: 6px 0 2px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.roster-left-group {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.roster-person-row {
+  min-height: 68px;
+  gap: 8px;
+}
+
+.roster-person-row .freshness {
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.roster-person-copy {
+  align-self: center;
+  gap: 5px;
+}
+
+.roster-person-copy strong {
+  font-size: 14px;
+}
+
+.roster-person-copy small {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  overflow: visible;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+}
+
+.roster-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.person-row-left {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
+.person-row-disconnected {
+  border-inline-start: 3px dashed var(--disconnected);
+  background: color-mix(in srgb, var(--disconnected-bg) 45%, transparent);
+}
+
+.person-actions {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.person-action-trigger {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.person-action-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.person-action-trigger:hover {
+  border-color: var(--line);
+  background: var(--panel-raised);
+}
+
+.person-action-menu {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  display: grid;
+  width: min(250px, 80vw);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.person-action-menu .text-button {
+  min-height: 44px;
+  text-align: left;
+}
+
+.roster-remove {
+  color: var(--disconnected);
+}
+
+@media (max-width: 767px) {
+  .sheet-content .people-roster {
+    padding: 14px 12px;
+  }
+
+  .sheet-content .roster-create-team,
+  .sheet-content .roster-create-form label {
+    font-size: 16px;
+  }
+
+  .sheet-content .roster-person-copy strong {
+    font-size: 16px;
+  }
+
+  .sheet-content .roster-person-copy small {
+    font-size: 16px;
+  }
+
+  .sheet-content .roster-team-group > h4,
+  .sheet-content .roster-organization > h3,
+  .sheet-content .roster-left-group > h3,
+  .sheet-content .roster-team-chip,
+  .sheet-content .role-badge,
+  .sheet-content .person-action-menu label,
+  .sheet-content .person-action-menu .text-button {
+    font-size: 16px;
+  }
+
+  .sheet-content .roster-person-row .freshness {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .sheet-content .roster-create-team,
+  .sheet-content .roster-filters button,
+  .sheet-content .person-action-trigger {
+    min-height: 44px;
+  }
+
+  .sheet-content .roster-filters button {
+    font-size: 16px;
+  }
+}
+
 .join-incident-summary p {
   margin: 9px 0 20px;
   color: var(--text-secondary);

@@ -21,6 +21,7 @@ model Incident {
   siteId             String?
 
   participants    Participant[]
+  teams           IncidentTeam[]
   invites         Invite[]
   sessions        Session[]
   incidentDrones  IncidentDrone[]
@@ -35,17 +36,33 @@ model Incident {
   positionSamples PositionSample[]
 }
 
+model IncidentTeam {
+  id         String @id @db.Uuid
+  incidentId String @db.Uuid
+  name       String
+  capacity   Int    @default(4)
+  createdAt  BigInt
+
+  incident Incident @relation(fields: [incidentId], references: [id])
+
+  @@unique([incidentId, name])
+  @@index([incidentId])
+}
+
 model Participant {
-  id           String  @id @db.Uuid
-  incidentId   String  @db.Uuid
-  displayName  String
-  organization String
-  role         String
-  team         String?
-  joinedAt     BigInt
-  leftAt       BigInt?
-  deviceKind   String
-  lastSeenAt   BigInt
+  id              String  @id @db.Uuid
+  incidentId      String  @db.Uuid
+  displayName     String
+  organization    String
+  role            String
+  team            String?
+  joinedAt        BigInt
+  leftAt          BigInt?
+  presenceStatus  String  @default("disconnected")
+  lastHeartbeatAt BigInt?
+  batteryPercent  Int?
+  deviceKind      String
+  lastSeenAt      BigInt
 
   incident Incident  @relation(fields: [incidentId], references: [id])
   sessions Session[]

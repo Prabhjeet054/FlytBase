@@ -41,8 +41,11 @@ const routeContracts: RouteContract[] = [
   { method: 'DELETE', url: '/api/incidents/:id/invites/:inviteId', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/media/:mediaId/url' },
   { method: 'POST', url: '/api/incidents/:id/end', ownerOnly: true },
+  { method: 'POST', url: '/api/incidents/:id/teams', ownerOnly: true },
   { method: 'PATCH', url: '/api/incidents/:id/participants/:participantId/team', ownerOnly: true },
+  { method: 'PATCH', url: '/api/incidents/:id/participants/:participantId/role', ownerOnly: true },
   { method: 'DELETE', url: '/api/incidents/:id/participants/:participantId', ownerOnly: true },
+  { method: 'POST', url: '/api/incidents/:id/leave' },
   { method: 'GET', url: '/api/incidents/:id/media/:mediaId' },
   { method: 'GET', url: '/api/incidents/:id' },
   { method: 'GET', url: '/api/incidents/:id/state' },
@@ -126,6 +129,7 @@ function createAuthorizationApp() {
     participant: { findMany: vi.fn(async () => []) },
     event: { findMany: vi.fn(async () => []) },
     drone: { findMany: droneFindMany },
+    incidentTeam: { findMany: vi.fn(async () => []) },
   } as unknown as PrismaClient;
   const app = Fastify({ logger: false });
   app.decorateRequest('incidentSession', null);

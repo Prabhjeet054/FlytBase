@@ -4,20 +4,24 @@ export type IconName =
   | 'activity'
   | 'alert'
   | 'arrow'
+  | 'battery'
   | 'camera'
   | 'check'
   | 'chevron'
   | 'clock'
   | 'close'
+  | 'desktop'
   | 'drone'
   | 'lock'
   | 'layers'
   | 'mapPin'
   | 'message'
   | 'mic'
+  | 'more'
   | 'moon'
   | 'navigation'
   | 'people'
+  | 'phone'
   | 'radio'
   | 'search'
   | 'send'
@@ -25,6 +29,7 @@ export type IconName =
   | 'shield'
   | 'sun'
   | 'target'
+  | 'tablet'
   | 'wifi';
 
 const paths: Record<IconName, ReactNode> = {
@@ -42,6 +47,13 @@ const paths: Record<IconName, ReactNode> = {
   arrow: (
     <>
       <path d="M5 12h14m-7-7 7 7-7 7" />
+    </>
+  ),
+  battery: (
+    <>
+      <rect x="3" y="7" width="17" height="10" rx="2" />
+      <path d="M22 10v4" />
+      <path d="M6 10h10v4H6z" />
     </>
   ),
   camera: (
@@ -69,6 +81,12 @@ const paths: Record<IconName, ReactNode> = {
   close: (
     <>
       <path d="m18 6-12 12M6 6l12 12" />
+    </>
+  ),
+  desktop: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M8 21h8m-4-4v4" />
     </>
   ),
   drone: (
@@ -107,6 +125,13 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M5 10a7 7 0 0 0 14 0m-7 7v5m-4 0h8" />
     </>
   ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </>
+  ),
   moon: (
     <>
       <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />
@@ -122,6 +147,12 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
       <circle cx="10" cy="7" r="4" />
       <path d="M20 21v-2a4 4 0 0 0-3-3.9m-1-12a4 4 0 0 1 0 7.8" />
+    </>
+  ),
+  phone: (
+    <>
+      <rect x="6" y="2" width="12" height="20" rx="2" />
+      <path d="M11 18h2" />
     </>
   ),
   radio: (
@@ -166,6 +197,12 @@ const paths: Record<IconName, ReactNode> = {
       <circle cx="12" cy="12" r="9" />
       <circle cx="12" cy="12" r="5" />
       <circle cx="12" cy="12" r="1" />
+    </>
+  ),
+  tablet: (
+    <>
+      <rect x="4" y="2" width="16" height="20" rx="2" />
+      <path d="M11 18h2" />
     </>
   ),
   wifi: (
