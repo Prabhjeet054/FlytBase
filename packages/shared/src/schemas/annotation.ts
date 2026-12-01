@@ -1,0 +1,91 @@
+import { z } from 'zod';
+import { geometrySchema } from './geometry.js';
+import { timestampMsSchema, uuidSchema } from './primitives.js';
+
+export const annotationKindSchema = z.enum(['point', 'line', 'polygon', 'circle']);
+
+export const annotationCategorySchema = z.enum([
+  'hazard',
+  'no_go',
+  'staging',
+  'search_sector',
+  'structure',
+  'person',
+  'access_route',
+  'note',
+  'incident_area',
+]);
+
+export const annotationStatusSchema = z.enum(['active', 'superseded', 'removed']);
+
+export const annotationStyleSchema = z.object({
+  color: z.string().min(1).optional(),
+  fillOpacity: z.number().min(0).max(1).optional(),
+  radiusM: z.number().positive().optional(),
+});
+
+const annotationObjectSchema = z.object({
+  id: uuidSchema,
+  incidentId: uuidSchema,
+  kind: annotationKindSchema,
+  category: annotationCategorySchema,
+  label: z.string(),
+  geometry: geometrySchema,
+  style: annotationStyleSchema.optional(),
+  assignedTeam: z.string().min(1).optional(),
+  version: z.number().int().positive(),
+  supersedesId: uuidSchema.optional(),
+  status: annotationStatusSchema,
+  createdBy: uuidSchema,
+  createdAt: timestampMsSchema,
+});
+
+function annotationKindMatches(annotation: {
+  kind: z.infer<typeof annotationKindSchema>;
+  geometry: { type: string };
+  style?: { radiusM?: number };
+}): boolean {
+  const geometryType = annotation.geometry.type;
+  return (
+    (annotation.kind === 'point' && geometryType === 'Point') ||
+    (annotation.kind === 'line' && geometryType === 'LineString') ||
+    (annotation.kind === 'polygon' && geometryType === 'Polygon') ||
+    (annotation.kind === 'circle' &&
+      geometryType === 'Point' &&
+      annotation.style?.radiusM !== undefined)
+  );
+}
+
+const kindMismatch = {
+  code: 'custom' as const,
+  message: 'Annotation geometry does not match its kind',
+  path: ['geometry'],
+};
+
+export const annotationSchema = annotationObjectSchema.superRefine((annotation, ctx) => {
+  if (!annotationKindMatches(annotation)) {
+    ctx.addIssue(kindMismatch);
+  }
+});
+
+/** Client submit shape: the server assigns id, incident, author, version, and status. */
+export const annotationSubmitPayloadSchema = annotationObjectSchema
+  .omit({
+    id: true,
+    incidentId: true,
+    version: true,
+    status: true,
+    createdBy: true,
+    createdAt: true,
+  })
+  .superRefine((annotation, ctx) => {
+    if (!annotationKindMatches(annotation)) {
+      ctx.addIssue(kindMismatch);
+    }
+  });
+
+export type AnnotationKind = z.infer<typeof annotationKindSchema>;
+export type AnnotationCategory = z.infer<typeof annotationCategorySchema>;
+export type AnnotationStatus = z.infer<typeof annotationStatusSchema>;
+export type AnnotationStyle = z.infer<typeof annotationStyleSchema>;
+export type Annotation = z.infer<typeof annotationSchema>;

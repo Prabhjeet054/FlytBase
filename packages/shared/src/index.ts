@@ -4,3 +4,183 @@ export const sharedPackageName = '@lir/shared' as const;
 export const SHARED_OK = true;
 
 export type SharedPackageName = typeof sharedPackageName;
+
+export { formatAge } from './format-age.js';
+export { bearingDeg, haversineMeters, pointInPolygon } from './geo.js';
+export { Priority, priorityByEventType, priorityOf } from './priority.js';
+export {
+  alertKindSchema,
+  alertSchema,
+  alertSeveritySchema,
+  alertSubjectSchema,
+} from './schemas/alert.js';
+export type { Alert, AlertKind, AlertSeverity, AlertSubject } from './schemas/alert.js';
+export {
+  annotationCategorySchema,
+  annotationKindSchema,
+  annotationSchema,
+  annotationStatusSchema,
+  annotationStyleSchema,
+} from './schemas/annotation.js';
+export type {
+  Annotation,
+  AnnotationCategory,
+  AnnotationKind,
+  AnnotationStatus,
+  AnnotationStyle,
+} from './schemas/annotation.js';
+export { droneSchema } from './schemas/drone.js';
+export type { Drone } from './schemas/drone.js';
+export {
+  droneRequestKindSchema,
+  droneRequestSchema,
+  droneRequestStatusSchema,
+  droneRequestTargetSchema,
+  droneRequestTimestampsSchema,
+} from './schemas/drone-request.js';
+export type {
+  DroneRequest,
+  DroneRequestKind,
+  DroneRequestStatus,
+  DroneRequestTarget,
+  DroneRequestTimestamps,
+} from './schemas/drone-request.js';
+export {
+  alertRaisedPayloadSchema,
+  alertResolvedPayloadSchema,
+  annotationCreatedPayloadSchema,
+  annotationRemovedPayloadSchema,
+  annotationUpdatedPayloadSchema,
+  bookmarkAddedPayloadSchema,
+  droneEventPayloadSchema,
+  droneRegisteredPayloadSchema,
+  droneRemovedPayloadSchema,
+  droneRequestCreatedPayloadSchema,
+  droneRequestUpdatedPayloadSchema,
+  droneStreamStatePayloadSchema,
+  droneStreamStateSchema,
+  droneTelemetrySampledPayloadSchema,
+  handoverNotePayloadSchema,
+  incidentCreatedPayloadSchema,
+  incidentEndedPayloadSchema,
+  incidentUpdatedPayloadSchema,
+  inviteCreatedPayloadSchema,
+  inviteRevokedPayloadSchema,
+  liveShareStartedPayloadSchema,
+  liveShareStoppedPayloadSchema,
+  mediaSharedPayloadSchema,
+  messageSentPayloadSchema,
+  ownershipTransferredPayloadSchema,
+  participantJoinedPayloadSchema,
+  participantLeftPayloadSchema,
+  participantPresencePayloadSchema,
+  participantUpdatedPayloadSchema,
+  positionSampledPayloadSchema,
+  receiptUpdatedPayloadSchema,
+} from './schemas/event-payloads.js';
+export {
+  actorKindSchema,
+  actorSchema,
+  alertRaisedEventSchema,
+  alertResolvedEventSchema,
+  annotationCreatedEventSchema,
+  annotationRemovedEventSchema,
+  annotationUpdatedEventSchema,
+  bookmarkAddedEventSchema,
+  droneEventEventSchema,
+  droneRegisteredEventSchema,
+  droneRemovedEventSchema,
+  droneRequestCreatedEventSchema,
+  droneRequestUpdatedEventSchema,
+  droneStreamStateEventSchema,
+  droneTelemetrySampledEventSchema,
+  eventEnvelopeSchema,
+  handoverNoteEventSchema,
+  incidentCreatedEventSchema,
+  incidentEndedEventSchema,
+  incidentEventSchema,
+  incidentUpdatedEventSchema,
+  inviteCreatedEventSchema,
+  inviteRevokedEventSchema,
+  liveShareStartedEventSchema,
+  liveShareStoppedEventSchema,
+  mediaSharedEventSchema,
+  messageSentEventSchema,
+  ownershipTransferredEventSchema,
+  participantConnectedEventSchema,
+  participantDisconnectedEventSchema,
+  participantJoinedEventSchema,
+  participantLeftEventSchema,
+  participantUpdatedEventSchema,
+  positionSampledEventSchema,
+  receiptUpdatedEventSchema,
+} from './schemas/incident-event.js';
+export type {
+  Actor,
+  ActorKind,
+  IncidentEvent,
+  IncidentEventOf,
+  IncidentEventType,
+} from './schemas/incident-event.js';
+export {
+  geometrySchema,
+  lineStringGeometrySchema,
+  pointGeometrySchema,
+  polygonGeometrySchema,
+} from './schemas/geometry.js';
+export type {
+  Geometry,
+  LineStringGeometry,
+  PointGeometry,
+  PolygonGeometry,
+} from './schemas/geometry.js';
+export { incidentSchema, incidentStatusSchema, incidentTypeSchema } from './schemas/incident.js';
+export type { Incident, IncidentStatus, IncidentType } from './schemas/incident.js';
+export { mediaKindSchema, mediaRefSchema } from './schemas/media.js';
+export type { MediaKind, MediaRef } from './schemas/media.js';
+export {
+  audienceSchema,
+  messageContextSchema,
+  messagePrioritySchema,
+  messageSchema,
+} from './schemas/message.js';
+export type { Audience, Message, MessageContext, MessagePriority } from './schemas/message.js';
+export { participantRoleSchema, participantSchema } from './schemas/participant.js';
+export type { Participant, ParticipantRole } from './schemas/participant.js';
+export { positionSchema } from './schemas/position.js';
+export type { Position } from './schemas/position.js';
+export {
+  deviceKindSchema,
+  latLngSchema,
+  latitudeSchema,
+  longitudeSchema,
+  timestampMsSchema,
+  uuidSchema,
+} from './schemas/primitives.js';
+export type { DeviceKind, LatLng, TimestampMs, Uuid } from './schemas/primitives.js';
+export { receiptSchema } from './schemas/receipt.js';
+export type { Receipt } from './schemas/receipt.js';
+export {
+  annotationSubmitPayloadSchema,
+  bookmarkAddPayloadSchema,
+  clientSocketEvents,
+  droneRequestSubmitPayloadSchema,
+  handoverSubmitPayloadSchema,
+  liveShareStartPayloadSchema,
+  liveShareStopPayloadSchema,
+  messageSendPayloadSchema,
+  positionSamplePayloadSchema,
+  receiptUpdatePayloadSchema,
+  serverSocketEvents,
+  sessionErrorPayloadSchema,
+  sessionJoinPayloadSchema,
+  sessionLeavePayloadSchema,
+  sessionReadyPayloadSchema,
+} from './schemas/socket.js';
+export type { ClientToServer, ServerToClient } from './schemas/socket.js';
+export {
+  telemetrySchema,
+  telemetrySeveritySchema,
+  telemetryValueSchema,
+} from './schemas/telemetry.js';
+export type { Telemetry, TelemetrySeverity, TelemetryValue } from './schemas/telemetry.js';

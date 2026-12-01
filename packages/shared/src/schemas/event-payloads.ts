@@ -1,0 +1,138 @@
+import { z } from 'zod';
+import { alertSchema } from './alert.js';
+import { annotationSchema } from './annotation.js';
+import { droneSchema } from './drone.js';
+import { droneRequestSchema } from './drone-request.js';
+import { incidentSchema, incidentTypeSchema } from './incident.js';
+import { mediaRefSchema } from './media.js';
+import { messageSchema } from './message.js';
+import { participantRoleSchema, participantSchema } from './participant.js';
+import { positionSchema } from './position.js';
+import { deviceKindSchema, latLngSchema, timestampMsSchema, uuidSchema } from './primitives.js';
+import { receiptSchema } from './receipt.js';
+import { telemetrySchema } from './telemetry.js';
+
+export const incidentUpdatedPayloadSchema = z
+  .object({
+    title: z.string().min(1).optional(),
+    type: incidentTypeSchema.optional(),
+    location: latLngSchema.optional(),
+    siteId: z.string().min(1).nullable().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
+    message: 'incident.updated changes at least one field',
+  });
+
+export const incidentEndedPayloadSchema = z.object({
+  endedAt: timestampMsSchema,
+});
+
+export const ownershipTransferredPayloadSchema = z.object({
+  fromParticipantId: uuidSchema,
+  toParticipantId: uuidSchema,
+});
+
+export const inviteCreatedPayloadSchema = z.object({
+  inviteId: uuidSchema,
+  role: participantRoleSchema,
+  createdBy: uuidSchema,
+});
+
+export const inviteRevokedPayloadSchema = z.object({
+  inviteId: uuidSchema,
+});
+
+export const participantLeftPayloadSchema = z.object({
+  participantId: uuidSchema,
+  leftAt: timestampMsSchema,
+});
+
+export const participantPresencePayloadSchema = z.object({
+  participantId: uuidSchema,
+  at: timestampMsSchema,
+});
+
+export const participantUpdatedPayloadSchema = z.object({
+  participantId: uuidSchema,
+  displayName: z.string().min(1).optional(),
+  organization: z.string().optional(),
+  role: participantRoleSchema.optional(),
+  team: z.string().min(1).nullable().optional(),
+  deviceKind: deviceKindSchema.optional(),
+});
+
+export const droneRemovedPayloadSchema = z.object({
+  droneId: uuidSchema,
+});
+
+export const droneEventPayloadSchema = z.object({
+  droneId: uuidSchema,
+  name: z.string().min(1),
+  detail: z.string().optional(),
+});
+
+export const droneStreamStateSchema = z.enum([
+  'live',
+  'delayed',
+  'stale',
+  'disconnected',
+  'unavailable',
+]);
+
+export const droneStreamStatePayloadSchema = z.object({
+  droneId: uuidSchema,
+  state: droneStreamStateSchema,
+});
+
+export const annotationRemovedPayloadSchema = z.object({
+  annotationId: uuidSchema,
+  removedAt: timestampMsSchema,
+});
+
+export const mediaSharedPayloadSchema = z.object({
+  incidentId: uuidSchema,
+  sharedBy: uuidSchema,
+  media: mediaRefSchema,
+});
+
+export const liveShareStartedPayloadSchema = z.object({
+  shareId: uuidSchema,
+  participantId: uuidSchema,
+  url: z.string().min(1).optional(),
+});
+
+export const liveShareStoppedPayloadSchema = z.object({
+  shareId: uuidSchema,
+  stoppedAt: timestampMsSchema,
+});
+
+export const alertResolvedPayloadSchema = z.object({
+  alertId: uuidSchema,
+  resolvedAt: timestampMsSchema,
+});
+
+export const bookmarkAddedPayloadSchema = z.object({
+  bookmarkId: uuidSchema,
+  timelineAt: timestampMsSchema,
+  note: z.string().optional(),
+  createdBy: uuidSchema,
+});
+
+export const handoverNotePayloadSchema = z.object({
+  note: z.string().min(1),
+  createdBy: uuidSchema,
+  createdAt: timestampMsSchema,
+});
+
+export const incidentCreatedPayloadSchema = incidentSchema;
+export const participantJoinedPayloadSchema = participantSchema;
+export const positionSampledPayloadSchema = positionSchema;
+export const droneRegisteredPayloadSchema = droneSchema;
+export const droneTelemetrySampledPayloadSchema = telemetrySchema;
+export const annotationCreatedPayloadSchema = annotationSchema;
+export const annotationUpdatedPayloadSchema = annotationSchema;
+export const messageSentPayloadSchema = messageSchema;
+export const receiptUpdatedPayloadSchema = receiptSchema;
+export const droneRequestCreatedPayloadSchema = droneRequestSchema;
+export const droneRequestUpdatedPayloadSchema = droneRequestSchema;
+export const alertRaisedPayloadSchema = alertSchema;
