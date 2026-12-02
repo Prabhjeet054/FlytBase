@@ -22,6 +22,7 @@ import {
 import type { IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
+import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
 import { IncidentClosedScreen } from './IncidentClosedScreen';
@@ -186,41 +187,6 @@ function FullScreenAlert({ onClose }: { onClose: () => void }) {
         </button>
       </div>
     </div>
-  );
-}
-
-function DronesPanel({ drones }: { drones: IncidentDrone[] }) {
-  return (
-    <section className="panel-section drones-panel">
-      <div className="panel-section-heading">
-        <div>
-          <h2>Aircraft</h2>
-          <span className="panel-subtitle">{drones.length} attached to this incident</span>
-        </div>
-        <span className="aircraft-count">
-          <Icon name="drone" size={14} /> {String(drones.length).padStart(2, '0')}
-        </span>
-      </div>
-      <div className="drone-list">
-        {drones.length === 0 ? (
-          <p className="panel-empty-state">No drones attached to this incident.</p>
-        ) : (
-          drones.map((drone) => (
-            <div className="drone-row" key={drone.id}>
-              <span className="drone-icon-box">
-                <Icon name="drone" size={18} />
-              </span>
-              <span className="drone-copy">
-                <strong>{drone.name}</strong>
-                <small>
-                  {drone.model} · {drone.status}
-                </small>
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-    </section>
   );
 }
 
@@ -524,6 +490,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const previousSheetLevel = useRef(sheetLevel);
   const joinMetricSent = useRef(false);
   const realtimeClientRef = useRef<RealtimeClient | null>(null);
+  const connectionState = useRealtimeStore((state) => state.connectionState);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
 
@@ -959,7 +926,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </button>
             )}
             <ThemeToggle />
-            <FreshnessBadge state="live" />
+            <FreshnessBadge state={connectionFreshness[connectionState]} />
           </div>
         </header>
       ) : (
@@ -1174,7 +1141,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             </span>
           </div>
           <div className="map-live-chip">
-            <FreshnessBadge state="live" />
+            <FreshnessBadge state={connectionFreshness[connectionState]} />
             <span>Map data current</span>
           </div>
         </section>
@@ -1267,7 +1234,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
           <span>
             <span className="live-dot" /> LIVE INCIDENT
           </span>
-          <FreshnessBadge state="live" />
+          <FreshnessBadge state={connectionFreshness[connectionState]} />
           <span>Last synced just now</span>
         </div>
       )}

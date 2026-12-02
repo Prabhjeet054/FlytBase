@@ -6,6 +6,23 @@ export const SHARED_OK = true;
 export type SharedPackageName = typeof sharedPackageName;
 
 export { formatAge } from './format-age.js';
+export {
+  FRESHNESS_THRESHOLDS,
+  computeDroneFreshness,
+  computeDroneTelemetryFreshness,
+  computeFreshness,
+  computeTelemetryFieldFreshness,
+} from './freshness/index.js';
+export type {
+  ComputeFreshnessInput,
+  DroneFreshnessSummary,
+  FreshnessKind,
+  FreshnessReason,
+  FreshnessResult,
+  FreshnessState,
+  FreshnessThresholdConfig,
+  TelemetryFreshnessOptions,
+} from './freshness/index.js';
 export { bearingDeg, haversineMeters, pointInPolygon } from './geo.js';
 export { Priority, priorityByEventType, priorityOf } from './priority.js';
 export {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { formatAge } from '@lir/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -13,8 +14,9 @@ import {
   type LatLng,
   type ParticipantRole,
 } from '../api';
+import { useFreshness } from '../hooks/useFreshness';
 import { useUiStore } from '../stores/ui';
-import { serverNow, useRealtimeStore } from '../realtime';
+import { useRealtimeStore } from '../realtime';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
 
@@ -36,13 +38,6 @@ function initials(name: string) {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
-}
-
-function positionAge(recordedAt: number, now: number) {
-  const ageSeconds = Math.max(0, Math.floor((now - recordedAt) / 1000));
-  if (ageSeconds < 60) return `${ageSeconds}s ago`;
-  if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m ago`;
-  return `${Math.floor(ageSeconds / 3600)}h ago`;
 }
 
 function distanceMeters(from: LatLng, to: LatLng) {
@@ -89,6 +84,181 @@ function groupByOrganizationAndTeam(participants: IncidentStateParticipant[]) {
   })).sort((left, right) => left.organization.localeCompare(right.organization));
 }
 
+interface RosterParticipantRowProps {
+  participant: IncidentStateParticipant;
+  index: number;
+  incidentLocation: LatLng;
+  canManage: boolean;
+  rosterTeams: Map<string, IncidentTeam>;
+  onChangeRole: (participant: IncidentStateParticipant, value: string) => void;
+  onChangeTeam: (participant: IncidentStateParticipant, value: string) => void;
+  onRemove: (participant: IncidentStateParticipant) => void;
+  onLeave: () => void;
+}
+
+function RosterParticipantRow({
+  participant,
+  index,
+  incidentLocation,
+  canManage,
+  rosterTeams,
+  onChangeRole,
+  onChangeTeam,
+  onRemove,
+  onLeave,
+}: RosterParticipantRowProps) {
+  const isLeft = participant.leftAt !== null;
+  const canEdit = canManage && !isLeft && participant.role !== 'owner';
+  const livePresence = useRealtimeStore((state) => state.presenceMeta[participant.id]);
+  const realtimeParticipant = useRealtimeStore(
+    (state) => state.incidentState.participants[participant.id],
+  );
+
+  const latestSeenAt = Math.max(
+    participant.lastSeenAt,
+    participant.lastHeartbeatAt ?? 0,
+    livePresence?.lastSeenAt ?? 0,
+    realtimeParticipant?.lastSeenAt ?? 0,
+  );
+  const sourceConnected =
+    !isLeft &&
+    (livePresence
+      ? livePresence.presence === 'connected'
+      : participant.presenceStatus === 'connected');
+
+  const presenceFreshness = useFreshness('participantPresence', {
+    capturedAt: latestSeenAt,
+    receivedAt: latestSeenAt,
+    sourceConnected,
+    exists: true,
+  });
+
+  const rtPos = realtimeParticipant?.position;
+  const apiPos = participant.position;
+  const useRealtimePosition =
+    rtPos !== undefined && (!apiPos || rtPos.receivedAt >= apiPos.recordedAt);
+  const effectivePosition = useRealtimePosition ? rtPos : apiPos;
+  const positionFreshness = useFreshness(
+    'participantPosition',
+    effectivePosition
+      ? {
+          capturedAt: useRealtimePosition ? rtPos!.capturedAt : apiPos!.recordedAt,
+          receivedAt: useRealtimePosition ? rtPos!.receivedAt : apiPos!.recordedAt,
+          sourceConnected,
+          exists: true,
+        }
+      : { exists: false },
+  );
+
+  return (
+    <article
+      className={[
+        'person-row',
+        'roster-person-row',
+        isLeft ? 'person-row-left' : '',
+        !isLeft && participant.presenceStatus === 'disconnected' ? 'person-row-disconnected' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      data-visibility={livePresence?.visibility}
+    >
+      <span className={`avatar avatar-${avatarColors[index % avatarColors.length]}`}>
+        {initials(participant.displayName)}
+      </span>
+      <span className="person-copy roster-person-copy">
+        <strong>{participant.displayName}</strong>
+        <small>
+          <span className={`role-badge role-${participant.role}`}>
+            {roleLabel(participant.role)}
+          </span>
+          <Icon name={deviceIcon(participant.deviceKind)} size={14} />
+          {isLeft && <span>Left at {formatLeftTime(participant.leftAt!)}</span>}
+          {effectivePosition ? (
+            <span title={positionFreshness.label}>
+              Position {formatAge(positionFreshness.ageMs ?? 0)} ago
+            </span>
+          ) : (
+            <span>Position —</span>
+          )}
+          {effectivePosition && (
+            <span>{formatDistance(distanceMeters(incidentLocation, effectivePosition))}</span>
+          )}
+          {!effectivePosition && <span>Distance —</span>}
+          {participant.batteryPercent !== null && (
+            <span className="roster-battery">
+              <Icon name="battery" size={14} /> {participant.batteryPercent}%
+            </span>
+          )}
+          {participant.joinMs !== null && (
+            <span>Map in {(participant.joinMs / 1000).toFixed(1)}s</span>
+          )}
+        </small>
+      </span>
+      <FreshnessBadge
+        state={isLeft ? 'disconnected' : presenceFreshness.state}
+        title={isLeft ? 'Participant left the incident' : presenceFreshness.label}
+      />
+      {(participant.isSelf || canEdit) && (
+        <details className="person-actions">
+          <summary
+            className="person-action-trigger"
+            aria-label={`Actions for ${participant.displayName}`}
+          >
+            <Icon name="more" size={18} />
+          </summary>
+          <div className="person-action-menu">
+            {canEdit && (
+              <>
+                <label>
+                  Role
+                  <select
+                    value={participant.role}
+                    onChange={(event) => onChangeRole(participant, event.target.value)}
+                  >
+                    {assignableRoles.map((role) => (
+                      <option key={role} value={role}>
+                        {roleLabel(role)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Team / crew
+                  <select
+                    value={participant.team ?? ''}
+                    onChange={(event) => onChangeTeam(participant, event.target.value)}
+                  >
+                    <option value="">Unassigned</option>
+                    {Array.from(rosterTeams.keys())
+                      .sort((left, right) => left.localeCompare(right))
+                      .map((team) => (
+                        <option key={team} value={team}>
+                          {team}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="text-button roster-remove"
+                  onClick={() => onRemove(participant)}
+                >
+                  Remove participant
+                </button>
+              </>
+            )}
+            {participant.isSelf && (
+              <button type="button" className="text-button roster-leave" onClick={onLeave}>
+                Leave incident
+              </button>
+            )}
+          </div>
+        </details>
+      )}
+    </article>
+  );
+}
+
 interface PeopleRosterProps {
   incidentId: string;
   incidentLocation: LatLng;
@@ -107,19 +277,9 @@ export function PeopleRoster({
   const [filter, setFilter] = useState<RosterFilter>('all');
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [teamName, setTeamName] = useState('');
-  const clockOffsetMs = useRealtimeStore((state) => state.clockOffsetMs);
-  const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
-  const [now, setNow] = useState(() => serverNow());
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const addToast = useUiStore((state) => state.addToast);
-  useEffect(() => {
-    setNow(serverNow());
-  }, [clockOffsetMs, participants]);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(serverNow()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
   const self = participants.find((participant) => participant.isSelf);
   const canManage = Boolean(sessionToken && self && ['owner', 'commander'].includes(self.role));
   const activeParticipants = participants.filter((participant) => participant.leftAt === null);
@@ -222,123 +382,6 @@ export function PeopleRoster({
     );
   }
 
-  function renderParticipant(participant: IncidentStateParticipant, index: number) {
-    const isLeft = participant.leftAt !== null;
-    const canEdit = canManage && !isLeft && participant.role !== 'owner';
-    const livePresence = presenceMeta[participant.id];
-    return (
-      <article
-        className={[
-          'person-row',
-          'roster-person-row',
-          isLeft ? 'person-row-left' : '',
-          !isLeft && participant.presenceStatus === 'disconnected' ? 'person-row-disconnected' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        data-visibility={livePresence?.visibility}
-        key={participant.id}
-      >
-        <span className={`avatar avatar-${avatarColors[index % avatarColors.length]}`}>
-          {initials(participant.displayName)}
-        </span>
-        <span className="person-copy roster-person-copy">
-          <strong>{participant.displayName}</strong>
-          <small>
-            <span className={`role-badge role-${participant.role}`}>
-              {roleLabel(participant.role)}
-            </span>
-            <Icon name={deviceIcon(participant.deviceKind)} size={14} />
-            {isLeft && <span>Left at {formatLeftTime(participant.leftAt!)}</span>}
-            {participant.position ? (
-              <span>Position {positionAge(participant.position.recordedAt, now)}</span>
-            ) : (
-              <span>Position —</span>
-            )}
-            {participant.position && (
-              <span>{formatDistance(distanceMeters(incidentLocation, participant.position))}</span>
-            )}
-            {!participant.position && <span>Distance —</span>}
-            {participant.batteryPercent !== null && (
-              <span className="roster-battery">
-                <Icon name="battery" size={14} /> {participant.batteryPercent}%
-              </span>
-            )}
-            {participant.joinMs !== null && (
-              <span>Map in {(participant.joinMs / 1000).toFixed(1)}s</span>
-            )}
-          </small>
-        </span>
-        <FreshnessBadge
-          state={
-            isLeft
-              ? 'disconnected'
-              : participant.presenceStatus === 'connected'
-                ? 'live'
-                : 'disconnected'
-          }
-        />
-        {(participant.isSelf || canEdit) && (
-          <details className="person-actions">
-            <summary
-              className="person-action-trigger"
-              aria-label={`Actions for ${participant.displayName}`}
-            >
-              <Icon name="more" size={18} />
-            </summary>
-            <div className="person-action-menu">
-              {canEdit && (
-                <>
-                  <label>
-                    Role
-                    <select
-                      value={participant.role}
-                      onChange={(event) => changeRole(participant, event.target.value)}
-                    >
-                      {assignableRoles.map((role) => (
-                        <option key={role} value={role}>
-                          {roleLabel(role)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Team / crew
-                    <select
-                      value={participant.team ?? ''}
-                      onChange={(event) => changeTeam(participant, event.target.value)}
-                    >
-                      <option value="">Unassigned</option>
-                      {Array.from(rosterTeams.keys())
-                        .sort((left, right) => left.localeCompare(right))
-                        .map((team) => (
-                          <option key={team} value={team}>
-                            {team}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="text-button roster-remove"
-                    onClick={() => remove(participant)}
-                  >
-                    Remove participant
-                  </button>
-                </>
-              )}
-              {participant.isSelf && (
-                <button type="button" className="text-button roster-leave" onClick={leave}>
-                  Leave incident
-                </button>
-              )}
-            </div>
-          </details>
-        )}
-      </article>
-    );
-  }
-
   function renderGroups(groupedParticipants: IncidentStateParticipant[]) {
     return groupByOrganizationAndTeam(groupedParticipants).map(
       ({ organization, teams: groups }) => (
@@ -347,7 +390,20 @@ export function PeopleRoster({
           {groups.map(({ team, members }) => (
             <div className="roster-team-group" key={`${organization}-${team}`}>
               <h4>{team}</h4>
-              {members.map((participant, index) => renderParticipant(participant, index))}
+              {members.map((participant, index) => (
+                <RosterParticipantRow
+                  key={participant.id}
+                  participant={participant}
+                  index={index}
+                  incidentLocation={incidentLocation}
+                  canManage={canManage}
+                  rosterTeams={rosterTeams}
+                  onChangeRole={changeRole}
+                  onChangeTeam={changeTeam}
+                  onRemove={remove}
+                  onLeave={leave}
+                />
+              ))}
             </div>
           ))}
         </section>

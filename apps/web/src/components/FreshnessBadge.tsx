@@ -1,6 +1,7 @@
+import type { FreshnessState } from '@lir/shared';
 import { Icon, type IconName } from './Icon';
 
-export type FreshnessState = 'live' | 'delayed' | 'stale' | 'disconnected' | 'unavailable';
+export type { FreshnessState } from '@lir/shared';
 
 const freshnessCopy: Record<FreshnessState, string> = {
   live: 'Live',
@@ -18,14 +19,23 @@ const freshnessIcons: Record<FreshnessState, IconName> = {
   unavailable: 'close',
 };
 
-export function FreshnessBadge({ state }: { state: FreshnessState }) {
+export function FreshnessBadge({
+  state,
+  label: customLabel,
+  title,
+}: {
+  state: FreshnessState;
+  label?: string;
+  title?: string;
+}) {
   const icon = freshnessIcons[state];
-  const label = state === 'unavailable' ? '— Unavailable' : freshnessCopy[state];
+  const label = customLabel ?? (state === 'unavailable' ? '— Unavailable' : freshnessCopy[state]);
 
   return (
     <span
       className={`freshness freshness-${state}`}
       aria-label={`Data freshness: ${freshnessCopy[state]}`}
+      title={title}
     >
       <Icon name={icon} size={13} />
       <span>{label}</span>

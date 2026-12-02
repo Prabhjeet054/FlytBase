@@ -1259,6 +1259,43 @@ input:focus-visible {
   background: var(--panel-raised);
 }
 
+.drone-card {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.drone-card:last-child {
+  border-bottom: 0;
+}
+
+.drone-card .drone-row {
+  border-bottom: 0;
+}
+
+.drone-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 10px 43px;
+}
+
+.drone-metric-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 11px;
+}
+
+.drone-metric-name {
+  min-width: 68px;
+  color: var(--text-muted);
+}
+
+.drone-metric-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .left-panel-bottom {
   display: flex;
   flex: 1;

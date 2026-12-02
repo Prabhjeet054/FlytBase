@@ -42,6 +42,7 @@ export interface RealtimeStoreState {
   incidentId: string | null;
   incidentState: IncidentState;
   connectionState: ConnectionState;
+  connectionTouched: boolean;
   quality: ConnectionQuality;
   rttMs: number | null;
   downlinkMbps: number | null;
@@ -85,6 +86,7 @@ export function createRealtimeStore() {
     incidentId: null,
     incidentState: createInitialState(),
     connectionState: 'offline',
+    connectionTouched: false,
     quality: 'offline',
     rttMs: null,
     downlinkMbps: null,
@@ -99,6 +101,7 @@ export function createRealtimeStore() {
         incidentId,
         incidentState: createInitialState(),
         connectionState: incidentId ? 'connecting' : 'offline',
+        connectionTouched: Boolean(incidentId),
         quality: incidentId ? 'poor' : 'offline',
         rttMs: null,
         downlinkMbps: null,
@@ -112,6 +115,7 @@ export function createRealtimeStore() {
     setConnectionState: (connectionState, quality) =>
       set({
         connectionState,
+        connectionTouched: true,
         quality: quality ?? defaultQualityForConnection(connectionState),
       }),
 
