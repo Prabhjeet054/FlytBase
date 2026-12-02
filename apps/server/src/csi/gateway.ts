@@ -26,6 +26,7 @@ import { recordPosition } from '../positions/recordPosition.js';
 import { shouldAppendPositionEvent, type PositionPoint } from '../positions/thin.js';
 import { normalizeSampleTimestamps } from '../positions/timestamps.js';
 import { cameraField, cameraViewForTelemetry } from './cameraView.js';
+import { detectionPayload } from './detectionEvent.js';
 import { detectionAlertMessage, detectionPlace } from './detectionPlace.js';
 import { FrameArchive } from './frameArchive.js';
 import { ensureStream, nextStreamState, type StreamHealth } from './streamHealth.js';
@@ -989,6 +990,7 @@ export class CsiGateway {
         droneId: msg.droneId,
         name: 'detection',
         detail,
+        detection: detectionPayload(msg),
       });
       await this.eventStore.append(incidentId, 'alert.raised', actor, receivedAt, {
         id: randomUUID(),

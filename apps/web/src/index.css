@@ -5052,6 +5052,11 @@ input:focus-visible {
   pointer-events: none;
 }
 
+.video-frame-stale .video-frame-media,
+.video-frame-paused .video-frame-media {
+  filter: grayscale(1) contrast(0.85);
+}
+
 .video-frame-stripes {
   position: absolute;
   inset: 0;
@@ -5366,4 +5371,103 @@ input:focus-visible {
   .manual-location-control {
     bottom: calc(130px + env(safe-area-inset-bottom));
   }
+}
+
+.live-stream-switch,
+.live-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.live-stream-switch button,
+.live-view-actions button,
+.live-fullscreen-close,
+.detection-popup button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+}
+
+.live-stream-switch button.active {
+  outline: 2px solid var(--accent, #38bdf8);
+}
+
+.live-view-stage {
+  position: relative;
+  min-height: 160px;
+  transform-origin: center center;
+  touch-action: none;
+}
+
+.video-frame-container {
+  overflow: hidden;
+}
+
+.live-detection-box {
+  position: absolute;
+  border: 2px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.drone-live-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  background: #0c1118;
+}
+
+.drone-live-fullscreen .video-frame-container {
+  flex: 1;
+}
+
+.drone-left-banner,
+.drone-leaving-banner {
+  margin: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #7c2d12;
+  color: #fff7ed;
+  font-size: 14px;
+}
+
+.drone-leaving-left {
+  background: #334155;
+}
+
+.detection-map-pin,
+.ground-pick-marker {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  margin-top: -22px;
+  border-radius: 50%;
+  z-index: 5;
+}
+
+.detection-map-pin {
+  border: 2px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 70%, #111);
+}
+
+.ground-pick-marker {
+  border: 2px solid #38bdf8;
+  background: color-mix(in srgb, #38bdf8 70%, #111);
+  pointer-events: none;
+}
+
+.detection-popup {
+  z-index: 6;
+}
+
+.message-pin {
+  min-height: 44px;
+  margin-top: 8px;
 }

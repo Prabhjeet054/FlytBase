@@ -15,6 +15,7 @@ import {
   getOperatorIncident,
   getParticipantIncident,
   recordParticipantJoinTime,
+  shareDroneSnapshot,
   reportParticipantPosition,
   type IncidentDrone,
   type IncidentStateParticipant,
@@ -24,7 +25,10 @@ import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useViewerOffline } from '../hooks/useFreshness';
 import { ConnectionBanner } from './ConnectionBanner';
+import { DroneLeavingBanner } from './DroneLeavingBanner';
+import type { LiveViewShare } from './DroneLiveView';
 import { droneColor, footprintForMap } from './droneMapModel';
+import { setGroundPick } from './liveViewSelection';
 import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
@@ -188,6 +192,18 @@ function FeedPanel({
 }: {
   handoverAnnouncement: { text: string; time: string } | null;
 }) {
+  const media = useRealtimeStore((state) => state.incidentState.media);
+  const messages = useRealtimeStore((state) => state.incidentState.messages);
+  const snapshots = Object.values(media)
+    .filter(
+      (item) =>
+        item.kind === 'snapshot' &&
+        Object.values(messages).some((message) =>
+          message.attachments.some((attachment) => attachment.id === item.id),
+        ),
+    )
+    .sort((left, right) => right.capturedAt - left.capturedAt);
+
   return (
     <section className="panel-section feed-panel">
       <div className="panel-section-heading">
@@ -198,6 +214,34 @@ function FeedPanel({
         <span className="feed-unread">2 NEW</span>
       </div>
       <div className="feed-list">
+        {snapshots.map((item) => {
+          const caption = Object.values(messages).find((message) =>
+            message.attachments.some((attachment) => attachment.id === item.id),
+          )?.body;
+          return (
+            <article className="feed-row" data-feed-snapshot="true" key={item.id}>
+              <time>
+                {new Date(item.capturedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </time>
+              <span className="feed-icon">
+                <Icon name="camera" size={15} />
+              </span>
+              <div>
+                <strong>{caption ?? 'Drone snapshot'}</strong>
+                <small>
+                  Snapshot
+                  {item.headingDeg !== undefined
+                    ? ` · heading ${Math.round(item.headingDeg)}°`
+                    : ''}
+                </small>
+              </div>
+            </article>
+          );
+        })}
         {handoverAnnouncement && (
           <article className="feed-row handover-feed-row">
             <time>{handoverAnnouncement.time}</time>
@@ -230,21 +274,49 @@ function FeedPanel({
   );
 }
 
+function messageVisibleTo(
+  message: {
+    from: string;
+    audience:
+      | { type: 'all' }
+      | { type: 'direct'; participantIds: readonly string[] }
+      | { type: 'group'; groupId: string }
+      | { type: 'area' };
+  },
+  viewerId: string | undefined,
+  participants: Record<string, { team?: string | null }>,
+): boolean {
+  if (!viewerId || message.from === viewerId) return true;
+  const viewer = participants[viewerId];
+  if (!viewer) return message.audience.type === 'all';
+  switch (message.audience.type) {
+    case 'all':
+    case 'area':
+      return true;
+    case 'group':
+      return viewer.team === message.audience.groupId;
+    case 'direct':
+      return message.audience.participantIds.includes(viewerId);
+  }
+}
+
 function MessagesPanel({
   canSendUrgent = false,
   onSendMessage,
+  viewerParticipantId,
 }: {
   canSendUrgent?: boolean;
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
+  viewerParticipantId?: string;
 }) {
   const [draftBody, setDraftBody] = useState('');
   const [urgentDraft, setUrgentDraft] = useState(false);
   const incidentMessages = useRealtimeStore((state) => state.incidentState.messages);
   const incidentParticipants = useRealtimeStore((state) => state.incidentState.participants);
   const commandStatuses = useRealtimeStore((state) => state.commandStatuses);
-  const liveMessages = Object.values(incidentMessages).sort(
-    (left, right) => left.createdAt - right.createdAt,
-  );
+  const liveMessages = Object.values(incidentMessages)
+    .filter((message) => messageVisibleTo(message, viewerParticipantId, incidentParticipants))
+    .sort((left, right) => left.createdAt - right.createdAt);
   const pendingOrSentCommands = Object.values(commandStatuses)
     .filter(
       (cmd) =>
@@ -292,6 +364,8 @@ function MessagesPanel({
         {liveMessages.map((message) => {
           const sender = incidentParticipants[message.from];
           const tracked = commandStatuses[message.clientId];
+          const pinLat = message.context?.lat;
+          const pinLng = message.context?.lng;
           const senderName = sender?.displayName ?? 'Responder';
           const senderInitials = senderName
             .split(/\s+/)
@@ -316,6 +390,23 @@ function MessagesPanel({
                   </time>
                 </div>
                 <p>{message.body}</p>
+                {pinLat !== undefined && pinLng !== undefined && (
+                  <button
+                    type="button"
+                    className="message-pin"
+                    aria-label="Open location pin"
+                    onClick={() =>
+                      setGroundPick({
+                        lat: pinLat,
+                        lng: pinLng,
+                        droneId: message.context?.droneId ?? message.id,
+                        label: message.body,
+                      })
+                    }
+                  >
+                    Location pin
+                  </button>
+                )}
               </div>
             </article>
           );
@@ -382,6 +473,9 @@ function MobileContent({
   onRequestStill,
   onDroneDetailChange,
   focusRequest,
+  onMarkPlace,
+  onShareView,
+  onSendToParamedics,
 }: {
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -396,8 +490,11 @@ function MobileContent({
   canSendUrgent: boolean;
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
   onRequestStill: (droneId: string) => void;
-  onDroneDetailChange: (open: boolean) => void;
+  onDroneDetailChange: (open: boolean, droneId?: string | null) => void;
   focusRequest?: { droneId: string; token: number } | null;
+  onMarkPlace?: (input: { lat: number; lng: number; label: string }) => void;
+  onShareView?: (input: LiveViewShare) => void;
+  onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
 }) {
   if (tab === 'People') {
     return (
@@ -423,11 +520,21 @@ function MobileContent({
         onRequestStill={onRequestStill}
         onDetailChange={onDroneDetailChange}
         focusRequest={focusRequest}
+        incidentLocation={incidentLocation}
+        onMarkPlace={onMarkPlace}
+        onShareView={onShareView}
+        onSendToParamedics={onSendToParamedics}
       />
     );
   }
   if (tab === 'Messages') {
-    return <MessagesPanel canSendUrgent={canSendUrgent} onSendMessage={onSendMessage} />;
+    return (
+      <MessagesPanel
+        canSendUrgent={canSendUrgent}
+        onSendMessage={onSendMessage}
+        viewerParticipantId={viewerParticipantId}
+      />
+    );
   }
   return <FeedPanel handoverAnnouncement={handoverAnnouncement} />;
 }
@@ -510,6 +617,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
   const [leftTab, setLeftTab] = useState<'People' | 'Drones'>('People');
   const [droneDetailOpen, setDroneDetailOpen] = useState(false);
+  const [viewedDroneId, setViewedDroneId] = useState<string | null>(null);
   const [droneFocus, setDroneFocus] = useState<{ droneId: string; token: number } | null>(null);
   const droneFocusToken = useRef(0);
   const [sheetLevel, setSheetLevel] = useState(1);
@@ -556,6 +664,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     setLeftTab('Drones');
     setActiveTab('Drones');
     setDroneDetailOpen(true);
+    setViewedDroneId(droneId);
     setSheetLevel(2);
     setDroneFocus({ droneId, token: droneFocusToken.current });
   }, []);
@@ -915,6 +1024,48 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     realtimeClientRef.current?.requestVideoStill(droneId);
   }, []);
 
+  const markPlace = useCallback((input: { lat: number; lng: number; label: string }) => {
+    void realtimeClientRef.current?.sendCommand('annotation.submit', {
+      kind: 'point',
+      category: 'note',
+      label: input.label,
+      geometry: { type: 'Point', coordinates: [input.lng, input.lat] },
+    });
+  }, []);
+
+  const shareLiveView = useCallback(
+    async (input: LiveViewShare) => {
+      if (!incidentSessionToken) return;
+      try {
+        await shareDroneSnapshot(incidentId, incidentSessionToken, input);
+        addToast('Shared this view into the incident feed.', 'success');
+      } catch (error) {
+        addToast(error instanceof Error ? error.message : 'Could not share this view.', 'warning');
+      }
+    },
+    [addToast, incidentId, incidentSessionToken],
+  );
+
+  const sendDetectionToParamedics = useCallback(
+    (input: { body: string; lat: number; lng: number; droneId: string }) => {
+      void realtimeClientRef.current?.sendCommand('message.send', {
+        audience: { type: 'group', groupId: 'Paramedics' },
+        priority: 'normal',
+        requiresAck: false,
+        body: input.body,
+        attachments: [],
+        context: { lat: input.lat, lng: input.lng, droneId: input.droneId },
+      });
+    },
+    [],
+  );
+
+  const handleDroneDetail = useCallback((open: boolean, droneId?: string | null) => {
+    setDroneDetailOpen(open);
+    setViewedDroneId(open ? (droneId ?? null) : null);
+    if (open) setSheetLevel(2);
+  }, []);
+
   if (closedIncident && !isOperator) {
     return <IncidentClosedScreen closed={closedIncident} />;
   }
@@ -991,6 +1142,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       data-viewer-offline={viewerOffline ? 'true' : 'false'}
     >
       <ConnectionBanner />
+      <DroneLeavingBanner viewerParticipantId={selfParticipant?.id} viewedDroneId={viewedDroneId} />
       {layoutMode === 'phone' ? (
         <header className="mobile-status-bar">
           <IncidentStatusBar
@@ -1168,6 +1320,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 canManageDrones={isCurrentOwner || isOperator}
                 onRequestStill={requestDroneStill}
                 focusRequest={droneFocus}
+                incidentLocation={incident.location}
+                onDetailChange={handleDroneDetail}
+                onMarkPlace={markPlace}
+                onShareView={(input) => void shareLiveView(input)}
+                onSendToParamedics={sendDetectionToParamedics}
               />
             )}
           </div>
@@ -1262,6 +1419,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 ];
               })}
               onSelectDrone={openDroneFromMap}
+              onSendToParamedics={sendDetectionToParamedics}
               manualPlacementEnabled={manualPlacementEnabled}
               onManualPosition={(position) => {
                 savePosition(position, 'manual');
@@ -1350,7 +1508,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </section>
 
         <aside className="workspace-panel right-panel" aria-label="Incident messages and timeline">
-          <MessagesPanel canSendUrgent={canManageInvites} onSendMessage={sendQuickMessage} />
+          <MessagesPanel
+            canSendUrgent={canManageInvites}
+            onSendMessage={sendQuickMessage}
+            viewerParticipantId={selfParticipant?.id}
+          />
           <PanelDivider />
           <FeedPanel handoverAnnouncement={handoverAnnouncement} />
           <button
@@ -1422,10 +1584,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 onSendMessage={sendQuickMessage}
                 onRequestStill={requestDroneStill}
                 focusRequest={droneFocus}
-                onDroneDetailChange={(open) => {
-                  setDroneDetailOpen(open);
-                  if (open) setSheetLevel(2);
-                }}
+                onDroneDetailChange={handleDroneDetail}
+                onMarkPlace={markPlace}
+                onShareView={(input) => void shareLiveView(input)}
+                onSendToParamedics={sendDetectionToParamedics}
               />
             </div>
           </section>

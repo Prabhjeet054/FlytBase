@@ -498,6 +498,7 @@ export class RealtimeClient {
               'capturedAt' in raw && typeof raw.capturedAt === 'number'
                 ? raw.capturedAt
                 : undefined,
+            streamId: 'streamId' in raw && typeof raw.streamId === 'string' ? raw.streamId : undefined,
             frameId: 'frameId' in raw && typeof raw.frameId === 'string' ? raw.frameId : undefined,
             variant,
             data: 'data' in raw && typeof raw.data === 'string' ? raw.data : undefined,

@@ -139,7 +139,7 @@ export default function ReviewPage() {
                 detail = `Command handed from ${from} to ${to}.`;
               }
               return (
-                <article className="review-event" key={event.seq}>
+                <article className="review-event" data-event-type={event.type} key={event.seq}>
                   <time>
                     {new Date(event.recordedAt).toLocaleTimeString([], {
                       hour: '2-digit',

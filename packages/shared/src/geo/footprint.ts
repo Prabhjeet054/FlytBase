@@ -147,6 +147,17 @@ export function cameraFootprint(pose: CameraPose, enuOrigin?: LatLng): LatLng[] 
 
 export const cameraGroundFootprint = cameraFootprint;
 
+/**
+ * Inverse of projectEnu: an image point (x right, y down, each 0..1) to a ground coordinate.
+ * Returns null when the ray misses the ground.
+ */
+export function imagePointToGround(pose: CameraPose, x: number, y: number): LatLng | null {
+  const origin = { lat: pose.lat, lng: pose.lng };
+  const hit = groundHit(cameraBasis(pose, origin), x * 2 - 1, 1 - y * 2);
+  if (!hit) return null;
+  return fromEnu(origin, hit.x, hit.y);
+}
+
 export function projectEnu(
   basis: CameraBasis,
   point: Vec3,

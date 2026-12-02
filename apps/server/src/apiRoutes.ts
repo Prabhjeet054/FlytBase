@@ -31,6 +31,7 @@ import type { CsiGateway } from './csi/index.js';
 import type { EventStore } from './events/eventStore.js';
 import { recordPosition } from './positions/recordPosition.js';
 import type { PrioritySendScheduler } from './realtime/scheduler.js';
+import { shareSnapshot, shareSnapshotBodySchema } from './snapshots/shareSnapshot.js';
 import { getSite, listSites } from './sites.js';
 
 const loginBodySchema = z.object({ passcode: z.string().min(1).max(256) });
@@ -1784,6 +1785,35 @@ export function registerApiRoutes(
       const site = getSite(siteId);
       if (!site) return reply.code(404).send({ message: 'Site not found.' });
       return reply.type('application/geo+json').send(site);
+    },
+  });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/snapshots', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      if (authorization.incident.status === 'ended') {
+        return reply.code(410).send({ message: 'This incident has ended.' });
+      }
+      const parsed = shareSnapshotBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ message: 'Enter a valid snapshot.' });
+      }
+      try {
+        const saved = await shareSnapshot({
+          prisma,
+          eventStore,
+          uploadDir: config.UPLOAD_DIR,
+          incidentId: authorization.incident.id,
+          participantId: authorization.participant.id,
+          body: parsed.data,
+        });
+        return reply.code(201).send(saved);
+      } catch (error) {
+        request.log.error({ err: error }, 'snapshot share failed');
+        return reply.code(400).send({ message: 'Could not store this snapshot.' });
+      }
     },
   });
 }

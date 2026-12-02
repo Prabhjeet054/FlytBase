@@ -42,6 +42,7 @@ export interface GapRange {
 
 export interface ReceivedVideoFrameState {
   droneId: string;
+  streamId?: string;
   capturedAt: number;
   receivedAt: number;
   frameId?: string;
@@ -127,6 +128,7 @@ export interface RealtimeStoreState {
   }) => void;
   pausedVideoByDrone: Record<string, { message: string; canRequestStill: boolean }>;
   videoFramesByDrone: Record<string, ReceivedVideoFrameState>;
+  videoFramesByStream: Record<string, ReceivedVideoFrameState>;
   setVideoPaused: (
     droneId: string,
     paused: { message: string; canRequestStill: boolean } | null,
@@ -135,6 +137,7 @@ export interface RealtimeStoreState {
     frame: {
       droneId: string;
       capturedAt?: number;
+      streamId?: string;
       frameId?: string;
       variant?: 'full' | 'thumbnail' | 'still';
       data?: string;
@@ -176,6 +179,7 @@ export function createRealtimeStore() {
     droneTrails: {},
     pausedVideoByDrone: {},
     videoFramesByDrone: {},
+    videoFramesByStream: {},
 
     reset: (incidentId = null) =>
       set({
@@ -194,6 +198,7 @@ export function createRealtimeStore() {
         droneTrails: {},
         pausedVideoByDrone: {},
         videoFramesByDrone: {},
+        videoFramesByStream: {},
       }),
 
     setConnectionState: (connectionState, quality) =>
@@ -233,20 +238,31 @@ export function createRealtimeStore() {
           ...(prev?.recentArrivalTimes ?? []).filter((ts) => ts >= cutoff),
           receivedAt,
         ];
+        const stored: ReceivedVideoFrameState = {
+          droneId: frame.droneId,
+          ...(frame.streamId ? { streamId: frame.streamId } : {}),
+          capturedAt: typeof frame.capturedAt === 'number' ? frame.capturedAt : receivedAt,
+          receivedAt,
+          frameId: frame.frameId,
+          variant: frame.variant,
+          data: frame.data,
+          frameCount: (prev?.frameCount ?? 0) + 1,
+          recentArrivalTimes,
+        };
+        const streamKey = frame.streamId ? `${frame.droneId}:${frame.streamId}` : undefined;
         return {
           videoFramesByDrone: {
             ...state.videoFramesByDrone,
-            [frame.droneId]: {
-              droneId: frame.droneId,
-              capturedAt: typeof frame.capturedAt === 'number' ? frame.capturedAt : receivedAt,
-              receivedAt,
-              frameId: frame.frameId,
-              variant: frame.variant,
-              data: frame.data,
-              frameCount: (prev?.frameCount ?? 0) + 1,
-              recentArrivalTimes,
-            },
+            [frame.droneId]: stored,
           },
+          ...(streamKey
+            ? {
+                videoFramesByStream: {
+                  ...state.videoFramesByStream,
+                  [streamKey]: stored,
+                },
+              }
+            : {}),
         };
       }),
 

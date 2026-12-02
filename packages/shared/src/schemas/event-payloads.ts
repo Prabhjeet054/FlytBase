@@ -8,7 +8,14 @@ import { mediaRefSchema } from './media.js';
 import { messageSchema } from './message.js';
 import { participantRoleSchema, participantSchema } from './participant.js';
 import { positionSchema } from './position.js';
-import { deviceKindSchema, latLngSchema, timestampMsSchema, uuidSchema } from './primitives.js';
+import {
+  deviceKindSchema,
+  latitudeSchema,
+  latLngSchema,
+  longitudeSchema,
+  timestampMsSchema,
+  uuidSchema,
+} from './primitives.js';
 import { receiptSchema } from './receipt.js';
 import { telemetrySchema } from './telemetry.js';
 
@@ -67,10 +74,27 @@ export const droneRemovedPayloadSchema = z.object({
   droneId: uuidSchema,
 });
 
+export const droneDetectionPayloadSchema = z.object({
+  label: z.string().min(1),
+  confidence: z.number().min(0).max(1),
+  lat: latitudeSchema,
+  lng: longitudeSchema,
+  streamId: z.string().min(1).max(16),
+  bbox: z
+    .object({
+      x: z.number().finite(),
+      y: z.number().finite(),
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative(),
+    })
+    .optional(),
+});
+
 export const droneEventPayloadSchema = z.object({
   droneId: uuidSchema,
   name: z.string().min(1),
   detail: z.string().optional(),
+  detection: droneDetectionPayloadSchema.optional(),
 });
 
 export const droneStreamStateSchema = z.enum([
@@ -98,6 +122,22 @@ export const mediaSharedPayloadSchema = z.object({
   incidentId: uuidSchema,
   sharedBy: uuidSchema,
   media: mediaRefSchema,
+  caption: z.string().min(1).max(500).optional(),
+  footprint: z.array(latLngSchema).min(3).max(8).optional(),
+  pose: z
+    .object({
+      lat: latitudeSchema,
+      lng: longitudeSchema,
+      altM: z.number().nonnegative(),
+      headingDeg: z.number().min(0).max(360),
+      gimbalPitchDeg: z.number(),
+      gimbalYawDeg: z.number(),
+      fovHDeg: z.number().positive(),
+      fovVDeg: z.number().positive(),
+      zoom: z.number().positive(),
+      streamKind: z.enum(['rgb', 'thermal']),
+    })
+    .optional(),
 });
 
 export const liveShareStartedPayloadSchema = z.object({

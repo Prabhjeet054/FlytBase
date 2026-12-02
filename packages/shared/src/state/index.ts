@@ -13,6 +13,7 @@ export type {
   AnnotationState,
   BookmarkState,
   DroneCameraState,
+  DroneDetectionState,
   DroneState,
   DroneStreamStateValue,
   DroneTelemetryField,

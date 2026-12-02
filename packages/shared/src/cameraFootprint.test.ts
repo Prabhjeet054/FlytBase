@@ -5,6 +5,7 @@ import {
   cameraGroundFootprint,
   fromEnu,
   groundHit,
+  imagePointToGround,
   projectEnu,
   toEnu,
   type CameraPose,
@@ -173,5 +174,41 @@ describe('camera footprint', () => {
         expect(haversineMeters(corner, footprint![index]!)).toBeLessThan(2);
       });
     }
+  });
+
+  it('puts the image centre within 2 m of the footprint centre', () => {
+    for (const view of [
+      pose({ altM: 100, gimbalPitchDeg: -90, fovHDeg: 80, fovVDeg: 60 }),
+      pose({ altM: 60, gimbalPitchDeg: -90, fovHDeg: 82, fovVDeg: 52 }),
+    ]) {
+      const footprint = cameraFootprint(view);
+      expect(footprint).toHaveLength(4);
+      const centre = {
+        lat: footprint!.reduce((sum, corner) => sum + corner.lat, 0) / footprint!.length,
+        lng: footprint!.reduce((sum, corner) => sum + corner.lng, 0) / footprint!.length,
+      };
+      const projected = imagePointToGround(view, 0.5, 0.5);
+      expect(projected).not.toBeNull();
+      expect(haversineMeters(projected!, centre)).toBeLessThan(2);
+    }
+  });
+
+  it('inverse-projects the image centre onto the ground under a nadir camera', () => {
+    const view = pose({ altM: 100, gimbalPitchDeg: -90 });
+    const centre = imagePointToGround(view, 0.5, 0.5);
+    expect(centre).not.toBeNull();
+    expect(haversineMeters(centre!, ORIGIN)).toBeLessThan(1);
+    const oblique = pose({
+      altM: 100,
+      gimbalPitchDeg: -45,
+      headingDeg: 0,
+      fovHDeg: 80,
+      fovVDeg: 60,
+    });
+    const ahead = imagePointToGround(oblique, 0.5, 0.5);
+    expect(ahead).not.toBeNull();
+    const enu = toEnu(ORIGIN, ahead!);
+    expect(enu.y).toBeGreaterThan(20);
+    expect(Math.abs(enu.x)).toBeLessThan(5);
   });
 });

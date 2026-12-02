@@ -4,6 +4,7 @@ import { attachIncidentDrone, detachIncidentDrone, getSite, type IncidentDrone }
 import { useRealtimeStore } from '../realtime';
 import { Icon } from './Icon';
 import { DroneDetail } from './DroneDetail';
+import type { LiveViewShare } from './DroneLiveView';
 import { DroneInventory, DroneListRow, mergeDrones, sourceConnected } from './DroneFleet';
 import { readPinnedFields } from './pinnedFields';
 
@@ -18,6 +19,10 @@ export function DronesPanel({
   onRequestStill,
   onDetailChange,
   focusRequest,
+  incidentLocation,
+  onMarkPlace,
+  onShareView,
+  onSendToParamedics,
 }: {
   drones: IncidentDrone[];
   incidentId?: string;
@@ -27,8 +32,12 @@ export function DronesPanel({
   layout?: 'desktop' | 'phone';
   canManageDrones?: boolean;
   onRequestStill?: (droneId: string) => void;
-  onDetailChange?: (open: boolean) => void;
+  onDetailChange?: (open: boolean, droneId?: string | null) => void;
   focusRequest?: { droneId: string; token: number } | null;
+  incidentLocation?: { lat: number; lng: number } | null;
+  onMarkPlace?: (input: { lat: number; lng: number; label: string }) => void;
+  onShareView?: (input: LiveViewShare) => void;
+  onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
 }) {
   const [manageOpen, setManageOpen] = useState(false);
   const [busyDroneId, setBusyDroneId] = useState<string | null>(null);
@@ -37,7 +46,9 @@ export function DronesPanel({
   const queryClient = useQueryClient();
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
   const viewer = useRealtimeStore((state) =>
-    viewerParticipantId ? state.incidentState.participants[viewerParticipantId]?.position : undefined,
+    viewerParticipantId
+      ? state.incidentState.participants[viewerParticipantId]?.position
+      : undefined,
   );
   const siteQuery = useQuery({
     queryKey: ['site', siteId, incidentId],
@@ -59,20 +70,24 @@ export function DronesPanel({
     setSelectedId(focusRequest.droneId);
     setPins((current) => ({
       ...current,
-      [focusRequest.droneId]: current[focusRequest.droneId] ?? readPinnedFields(focusRequest.droneId),
+      [focusRequest.droneId]:
+        current[focusRequest.droneId] ?? readPinnedFields(focusRequest.droneId),
     }));
-    onDetailChange?.(true);
+    onDetailChange?.(true, focusRequest.droneId);
   }, [focusRequest, focusReady, onDetailChange]);
 
   function openDetail(droneId: string) {
     setSelectedId(droneId);
-    setPins((current) => ({ ...current, [droneId]: current[droneId] ?? readPinnedFields(droneId) }));
-    onDetailChange?.(true);
+    setPins((current) => ({
+      ...current,
+      [droneId]: current[droneId] ?? readPinnedFields(droneId),
+    }));
+    onDetailChange?.(true, droneId);
   }
 
   function closeDetail() {
     setSelectedId(null);
-    onDetailChange?.(false);
+    onDetailChange?.(false, null);
   }
 
   async function handleAttach(droneId: string) {
@@ -120,6 +135,10 @@ export function DronesPanel({
           onBack={closeDetail}
           onRequestStill={onRequestStill ? () => onRequestStill(selected.id) : undefined}
           phone={layout === 'phone'}
+          gateFallback={incidentLocation}
+          onMarkPlace={onMarkPlace}
+          onShareView={onShareView}
+          onSendToParamedics={onSendToParamedics}
         />
         {canManageDrones && (
           <button

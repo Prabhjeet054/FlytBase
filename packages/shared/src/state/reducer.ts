@@ -380,6 +380,7 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
         drone.warnings.push({
           name,
           ...(detail !== undefined ? { detail } : {}),
+          ...(event.payload.detection ? { detection: event.payload.detection } : {}),
           occurredAt: event.occurredAt,
           recordedAt: event.recordedAt,
           seq: event.seq,

@@ -5,6 +5,7 @@ import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { getSite, type LatLng, type SiteFeature, type SiteFeatureCollection } from '../api';
 import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
 import { serverNow, useRealtimeStore } from '../realtime';
+import { DetectionMapLayer } from './DetectionMapLayer';
 import { DroneMapLayer } from './DroneMapLayer';
 import { Icon } from './Icon';
 import { FreshnessMarkerVisual } from './MapMarkerVisual';
@@ -49,6 +50,7 @@ interface MapCanvasProps {
   participantPositions?: ParticipantMapPosition[];
   dronePositions?: DroneMapPosition[];
   onSelectDrone?: (droneId: string) => void;
+  onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
   manualPlacementEnabled?: boolean;
   onManualPosition?: (position: LatLng) => void;
 }
@@ -66,6 +68,7 @@ export default function MapCanvas({
   participantPositions = [],
   dronePositions = [],
   onSelectDrone,
+  onSendToParamedics,
   manualPlacementEnabled = false,
   onManualPosition,
 }: MapCanvasProps) {
@@ -99,7 +102,7 @@ export default function MapCanvas({
   };
   const chooseLocation = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[data-drone-marker], [data-map-annotation]')) return;
+    if (target?.closest('[data-drone-marker], [data-map-annotation], [data-detection-pin], [data-ground-pick]')) return;
     const point = pointFromPointer(event);
     if (interactive && onLocationChange) {
       onLocationChange(point);
@@ -292,6 +295,16 @@ export default function MapCanvas({
         onInspect={setInspect}
       />
       <DroneMapLayer drones={dronePositions} bounds={bounds} onSelectDrone={onSelectDrone} />
+      {!interactive && (
+        <DetectionMapLayer
+          drones={incidentState.drones}
+          annotations={incidentState.annotations}
+          features={site?.features ?? []}
+          bounds={bounds}
+          gateFallback={location}
+          onSendToParamedics={onSendToParamedics}
+        />
+      )}
       {inspect && (
         <div
           className="map-seen-popup"

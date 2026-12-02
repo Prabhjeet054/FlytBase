@@ -66,9 +66,19 @@ export interface DroneTelemetryField extends TelemetryValue {
   receivedAt: TimestampMs;
 }
 
+export interface DroneDetectionState {
+  label: string;
+  confidence: number;
+  lat: number;
+  lng: number;
+  streamId: string;
+  bbox?: { x: number; y: number; width: number; height: number };
+}
+
 export interface DroneWarning {
   name: string;
   detail?: string;
+  detection?: DroneDetectionState;
   occurredAt: TimestampMs;
   recordedAt: TimestampMs;
   seq: number;

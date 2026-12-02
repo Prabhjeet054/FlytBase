@@ -616,3 +616,44 @@ export function getSite(siteId: string, incidentId?: string, sessionToken?: stri
   }
   return request<SiteFeatureCollection>(`/api/sites/${encodeURIComponent(siteId)}`);
 }
+
+export function shareDroneSnapshot(
+  incidentId: string,
+  sessionToken: string,
+  body: {
+    droneId: string;
+    streamKind: 'rgb' | 'thermal';
+    capturedAt: number;
+    jpegBase64: string;
+    lat: number;
+    lng: number;
+    headingDeg?: number;
+    caption: string;
+    footprint?: LatLng[];
+    pose?: {
+      lat: number;
+      lng: number;
+      altM: number;
+      headingDeg: number;
+      gimbalPitchDeg: number;
+      gimbalYawDeg: number;
+      fovHDeg: number;
+      fovVDeg: number;
+      zoom: number;
+      streamKind?: 'rgb' | 'thermal';
+    } | null;
+  },
+) {
+  const { pose: rawPose, ...rest } = body;
+  const pose = rawPose
+    ? { ...rawPose, streamKind: rawPose.streamKind ?? body.streamKind }
+    : undefined;
+  return request<{ mediaId: string; messageId: string }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/snapshots`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ ...rest, ...(pose ? { pose } : {}) }),
+    },
+  );
+}

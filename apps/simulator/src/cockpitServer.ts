@@ -666,6 +666,48 @@ function renderCockpitHtml(): string {
 </html>`;
 }
 
+function applyStreamHook(
+  service: DroneSimulatorService,
+  droneId: string,
+  action: string,
+  body: Record<string, unknown>,
+): void {
+  const streamId =
+    typeof body.streamId === 'string' && body.streamId.length > 0 ? body.streamId : 'rgb';
+  if (action === 'freeze') {
+    service.freezeStream(droneId, streamId);
+    return;
+  }
+  if (action === 'resume') {
+    service.resumeStream(droneId, streamId);
+    return;
+  }
+  if (action === 'encode') {
+    service.setStreamEncode(droneId, streamId, {
+      ...(typeof body.width === 'number' ? { width: body.width } : {}),
+      ...(typeof body.height === 'number' ? { height: body.height } : {}),
+      ...(typeof body.jpegQuality === 'number' ? { jpegQuality: body.jpegQuality } : {}),
+    });
+    return;
+  }
+  const lat = body.lat;
+  const lng = body.lng;
+  if (typeof lat !== 'number' || typeof lng !== 'number') {
+    throw new Error('Detection needs lat and lng');
+  }
+  const confidence = typeof body.confidence === 'number' ? body.confidence : 0.9;
+  service.publishCsi({
+    type: 'drone.detection',
+    droneId,
+    capturedAt: Date.now(),
+    streamId,
+    label: typeof body.label === 'string' && body.label.length > 0 ? body.label : 'person',
+    confidence,
+    lat,
+    lng,
+  });
+}
+
 export async function startCockpitServer(
   options: CockpitServerOptions,
 ): Promise<CockpitServerHandle> {
@@ -707,6 +749,26 @@ export async function startCockpitServer(
         const muted = typeof body.muted === 'boolean' ? body.muted : true;
         drone.setFieldMuted(fieldKey, muted);
         sendJson(res, 200, { ok: true, drone: drone.getSnapshot() });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request' });
+      }
+      return;
+    }
+
+    const streamHookMatch = /^\/api\/drones\/([^/]+)\/(freeze|resume|encode|detection)$/.exec(
+      pathname,
+    );
+    if (method === 'POST' && streamHookMatch) {
+      const droneId = decodeURIComponent(streamHookMatch[1]!);
+      const action = streamHookMatch[2]!;
+      if (!options.service.getDrone(droneId)) {
+        sendJson(res, 404, { error: 'Drone not found' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        applyStreamHook(options.service, droneId, action, body);
+        sendJson(res, 200, { ok: true });
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request' });
       }

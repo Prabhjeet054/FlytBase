@@ -20,7 +20,7 @@ import {
   textField,
 } from './dronePresentation';
 import { MAX_PINNED_FIELDS, togglePinnedField } from './pinnedFields';
-import { VideoFrameContainer } from './VideoFrameOverlay';
+import { DroneLiveView, type LiveViewShare } from './DroneLiveView';
 
 export function DroneDetail({
   drone,
@@ -34,6 +34,10 @@ export function DroneDetail({
   onBack,
   onRequestStill,
   phone,
+  gateFallback,
+  onMarkPlace,
+  onShareView,
+  onSendToParamedics,
 }: {
   drone: { id: string; name: string; model: string; status: string };
   telemetry: Record<string, DroneTelemetryField>;
@@ -46,11 +50,13 @@ export function DroneDetail({
   onBack: () => void;
   onRequestStill?: () => void;
   phone: boolean;
+  gateFallback?: { lat: number; lng: number } | null;
+  onMarkPlace?: (input: { lat: number; lng: number; label: string }) => void;
+  onShareView?: (input: LiveViewShare) => void;
+  onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
 }) {
   const realtime = useRealtimeStore((state) => state.incidentState.drones[drone.id]);
   const alerts = useRealtimeStore((state) => state.incidentState.alerts.active);
-  const videoFrame = useRealtimeStore((state) => state.videoFramesByDrone[drone.id]);
-  const pausedState = useRealtimeStore((state) => state.pausedVideoByDrone[drone.id]);
   const [tableOpen, setTableOpen] = useState(!phone);
   const position = realtime?.position;
   const feature = position ? nearestSiteFeature(features, position.lat, position.lng) : null;
@@ -76,20 +82,13 @@ export function DroneDetail({
     exists: Boolean(position),
     removed: !attached,
   });
-  const videoSample = videoFrame
-    ? {
-        capturedAt: videoFrame.capturedAt,
-        receivedAt: videoFrame.receivedAt,
-        sourceConnected: sourceConnected && realtime?.streamState !== 'disconnected',
-        exists: true,
-        removed: !attached,
-      }
-    : { exists: false, removed: !attached };
-
   const warnings = droneWarnings(realtime, alerts, drone.id);
 
   return (
-    <article className={`drone-detail ${phone ? 'drone-detail-phone' : ''}`} data-drone-detail={drone.id}>
+    <article
+      className={`drone-detail ${phone ? 'drone-detail-phone' : ''}`}
+      data-drone-detail={drone.id}
+    >
       <button type="button" className="drone-back" data-drone-back onClick={onBack}>
         Back to drones
       </button>
@@ -114,20 +113,16 @@ export function DroneDetail({
           </span>
         </div>
       </header>
-      <div className="drone-live-view" data-video-drone-id={drone.id}>
-        <VideoFrameContainer
-          sample={videoSample}
-          pausedForBandwidth={Boolean(pausedState)}
-          pausedMessage={pausedState?.message}
-          onRequestStill={onRequestStill}
-        >
-          {videoFrame?.data ? (
-            <img src={videoFrame.data} alt={`${drone.name} live view`} className="drone-video-frame-img" />
-          ) : (
-            <div className="drone-video-placeholder">{drone.name} live view</div>
-          )}
-        </VideoFrameContainer>
-      </div>
+      <DroneLiveView
+        droneId={drone.id}
+        phone={phone}
+        features={features}
+        gateFallback={gateFallback}
+        onRequestStill={onRequestStill}
+        onMarkPlace={onMarkPlace}
+        onShareView={onShareView}
+        onSendToParamedics={onSendToParamedics}
+      />
       <section className="drone-detail-section" aria-label="Position">
         <h3>Position</h3>
         <div className="drone-metric-row" data-metric="position">
@@ -145,11 +140,15 @@ export function DroneDetail({
         </div>
         <div className="drone-metric-row">
           <span className="drone-metric-name">Altitude</span>
-          <span className="drone-metric-value">{altitude === null ? '—' : `${formatTelemetryValue(altitude, 'm')}`}</span>
+          <span className="drone-metric-value">
+            {altitude === null ? '—' : `${formatTelemetryValue(altitude, 'm')}`}
+          </span>
         </div>
         <div className="drone-metric-row">
           <span className="drone-metric-name">Heading</span>
-          <span className="drone-metric-value">{heading === null ? '—' : `${Math.round(heading)}°`}</span>
+          <span className="drone-metric-value">
+            {heading === null ? '—' : `${Math.round(heading)}°`}
+          </span>
         </div>
         <div className="drone-metric-row">
           <span className="drone-metric-name">Nearest</span>
@@ -157,7 +156,9 @@ export function DroneDetail({
         </div>
         <div className="drone-metric-row">
           <span className="drone-metric-name">Distance to me</span>
-          <span className="drone-metric-value">{distance === null ? '—' : `${Math.round(distance)} m`}</span>
+          <span className="drone-metric-value">
+            {distance === null ? '—' : `${Math.round(distance)} m`}
+          </span>
         </div>
       </section>
       <section className="drone-detail-section" aria-label="Camera">
@@ -178,7 +179,12 @@ export function DroneDetail({
       </section>
       <section className="drone-detail-section" aria-label="Telemetry">
         {phone ? (
-          <button type="button" className="drone-table-toggle" aria-expanded={tableOpen} onClick={() => setTableOpen((open) => !open)}>
+          <button
+            type="button"
+            className="drone-table-toggle"
+            aria-expanded={tableOpen}
+            onClick={() => setTableOpen((open) => !open)}
+          >
             Telemetry {tableOpen ? 'Hide' : 'Show'}
           </button>
         ) : (
@@ -243,8 +249,19 @@ function TelemetryFieldRow({
         {formatTelemetryValue(field.value, field.unit)}
         <OldReading stale={freshness.state === 'disconnected'} />
       </span>
-      <FreshnessBadge state={freshness.state} ageMs={freshness.ageMs} reason={freshness.reason} title={freshness.label} />
-      <button type="button" className="drone-pin" aria-pressed={pinned} disabled={pinDisabled} onClick={onTogglePin}>
+      <FreshnessBadge
+        state={freshness.state}
+        ageMs={freshness.ageMs}
+        reason={freshness.reason}
+        title={freshness.label}
+      />
+      <button
+        type="button"
+        className="drone-pin"
+        aria-pressed={pinned}
+        disabled={pinDisabled}
+        onClick={onTogglePin}
+      >
         {pinned ? 'Unpin' : 'Pin'}
       </button>
     </div>
