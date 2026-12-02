@@ -17,6 +17,8 @@ import { PresenceDeltaBroadcaster, parseHeartbeatPayload } from './realtime/pres
 import { IncidentProjectionManager } from './realtime/projections.js';
 import { droneStreamRoom } from './realtime/rooms.js';
 import { PrioritySendScheduler } from './realtime/scheduler.js';
+import { FrameArchive } from './csi/frameArchive.js';
+import { PhoneLiveShares } from './liveShare/phoneLive.js';
 
 export type AppOptions = {
   config: Config;
@@ -118,6 +120,12 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   );
   registerAnnotationRoutes(app, prisma, eventStore, projections);
   registerPhotoRoutes(app, prisma, eventStore, projections, config.UPLOAD_DIR);
+  const phoneLive = new PhoneLiveShares({
+    eventStore,
+    projections,
+    enqueueFrame: (incidentId, frame) => scheduler.enqueueVideoFrame(incidentId, frame),
+    archive: new FrameArchive(config.UPLOAD_DIR, prisma, eventStore),
+  });
 
   app.get('/health', async (_request, reply) => {
     try {
@@ -304,6 +312,19 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       void socket.leave(droneStreamRoom(incidentId, parsed.data.droneId, parsed.data.streamId));
     });
 
+    // Phone live view: CSI binary frames with this participant as the source.
+    socket.on('live_share.frame', (payload: unknown, ack?: unknown) => {
+      void phoneLive
+        .handleFrame(incidentId, participantId, payload)
+        .then((result) => {
+          if (typeof ack === 'function') (ack as (value: unknown) => void)(result);
+        })
+        .catch((error: unknown) => {
+          app.log.error({ err: error, incidentId }, 'phone live frame failed');
+          if (typeof ack === 'function') (ack as (value: unknown) => void)({ ok: false, code: 'error' });
+        });
+    });
+
     socket.on('video.still.request', (payload: unknown) => {
       if (
         typeof payload === 'object' &&
@@ -330,6 +351,12 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       remainingSockets?.delete(socket.id);
       if (remainingSockets && remainingSockets.size > 0) return;
       participantSockets.delete(participantId);
+      // A live view never outlives the page sending it.
+      if (!closing) {
+        void phoneLive.stopForParticipant(incidentId, participantId, 'disconnected').catch((error: unknown) => {
+          app.log.error({ err: error, incidentId }, 'stopping live view failed');
+        });
+      }
       if (closing || removedParticipants.has(participantId) || endedIncidents.has(incidentId))
         return;
 
@@ -457,6 +484,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
   app.addHook('onClose', async () => {
     closing = true;
+    phoneLive.close();
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
     scheduler.close();

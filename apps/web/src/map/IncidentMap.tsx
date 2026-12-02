@@ -54,6 +54,7 @@ import {
 } from './peopleModel';
 
 const PERSON_LAYERS = ['people-circles', 'people-codes', 'people-labels', 'people-heading'];
+const LIVE_CAMERA_LAYERS = ['live-camera-ring', 'live-camera-cone'];
 const CLUSTER_LAYERS = ['people-cluster-circles', 'people-cluster-labels'];
 const ANNOTATION_LAYERS = [
   'pin-circles',
@@ -81,6 +82,8 @@ export interface IncidentMapProps {
   viewerPosition?: LatLng | null;
   onMessagePerson?: (participantId: string) => void;
   onAskDroneWatch?: (participantId: string) => void;
+  onRequestLiveView?: (participantId: string) => void;
+  onOpenLiveView?: (shareId: string) => void;
   dronePositions?: DroneMapPosition[];
   onSelectDrone?: (droneId: string) => void;
   onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
@@ -391,6 +394,29 @@ export default function IncidentMap(props: IncidentMapProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
+    map.sync(
+      'live-cameras',
+      Object.values(incident.liveShares).flatMap((share) => {
+        const position = incident.participants[share.participantId]?.position;
+        if (share.status !== 'active' || share.source !== 'phone' || !position) return [];
+        return [
+          {
+            id: `live:${share.shareId}`,
+            geometry: { type: 'Point' as const, coordinates: [position.lng, position.lat] },
+            properties: {
+              shareId: share.shareId,
+              participantId: share.participantId,
+              heading: position.headingDeg ?? 0,
+            },
+          },
+        ];
+      }),
+    );
+  }, [incident.liveShares, incident.participants, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
     const cells: MapFeature[] = coverage.flatMap((row) =>
       row.coveredCells.map(([lng, lat], index) => ({
         id: `cell:${row.annotationId}:${index}`,
@@ -554,6 +580,12 @@ export default function IncidentMap(props: IncidentMapProps) {
           setSeen(null);
           setSelectedPersonId(null);
           setSelectedAnnotationId(annotationHit.properties.annotationId);
+          return;
+        }
+        const liveHit = map?.queryAt(point.x, point.y, LIVE_CAMERA_LAYERS)[0];
+        if (liveHit && typeof liveHit.properties.shareId === 'string' && props.onOpenLiveView) {
+          setSeen(null);
+          props.onOpenLiveView(liveHit.properties.shareId);
           return;
         }
         const personHit = map?.queryAt(point.x, point.y, PERSON_LAYERS)[0];
@@ -768,6 +800,20 @@ export default function IncidentMap(props: IncidentMapProps) {
           onAskDroneWatch={
             props.onAskDroneWatch ? () => props.onAskDroneWatch?.(selectedPerson.id) : undefined
           }
+          onRequestLiveView={
+            props.onRequestLiveView && isCommand
+              ? () => props.onRequestLiveView?.(selectedPerson.id)
+              : undefined
+          }
+          onWatchLive={(() => {
+            const live = Object.values(incident.liveShares).find(
+              (share) =>
+                share.participantId === selectedPerson.id &&
+                share.status === 'active' &&
+                share.source === 'phone',
+            );
+            return live && props.onOpenLiveView ? () => props.onOpenLiveView?.(live.shareId) : undefined;
+          })()}
           onToggleTrail={() => {
             if (prefs.layers.personTrails) {
               setPrefs({ ...prefs, layers: { ...prefs.layers, personTrails: false } });

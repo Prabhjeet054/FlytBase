@@ -309,6 +309,35 @@ export class RealtimeClient {
     this.socket.emit('heartbeat', override ? { ...base, ...override } : base);
   }
 
+  /**
+   * Send one phone camera frame (a CSI binary frame) and wait for the server's
+   * ack. The time to ack is the sender's own measure of its uplink.
+   */
+  sendLiveFrame(frame: Uint8Array, timeoutMs = 8_000): Promise<{ ok: boolean; code?: string; ackMs: number }> {
+    const socket = this.socket;
+    const started = this.now();
+    if (!socket?.connected) return Promise.resolve({ ok: false, code: 'offline', ackMs: 0 });
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        resolve({ ok: false, code: 'timeout', ackMs: this.now() - started });
+      }, timeoutMs);
+      socket.emit('live_share.frame', frame, (reply?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const ok = typeof reply === 'object' && reply !== null && 'ok' in reply && reply.ok === true;
+        const code =
+          typeof reply === 'object' && reply !== null && 'code' in reply && typeof reply.code === 'string'
+            ? reply.code
+            : undefined;
+        resolve({ ok, ...(code ? { code } : {}), ackMs: this.now() - started });
+      });
+    });
+  }
+
   async sendClockPing(): Promise<void> {
     const socket = this.socket;
     if (!socket?.connected) return;

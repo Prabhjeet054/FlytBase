@@ -127,6 +127,18 @@ export interface LiveShareState {
   recordedAt: TimestampMs;
   stoppedAt?: TimestampMs;
   status: 'active' | 'stopped';
+  source?: 'phone' | 'link';
+  requestId?: Uuid;
+  stopReason?: 'stopped' | 'time_limit' | 'left' | 'disconnected' | 'low_battery';
+}
+
+export interface LiveShareRequestState {
+  requestId: Uuid;
+  participantId: Uuid;
+  requestedBy: Uuid;
+  requestedAt: TimestampMs;
+  status: 'pending' | 'accepted' | 'declined';
+  shareId?: Uuid;
 }
 
 export interface BookmarkState {
@@ -169,6 +181,7 @@ export interface IncidentState {
   droneRequests: Record<Uuid, DroneRequest>;
   alerts: AlertsState;
   liveShares: Record<Uuid, LiveShareState>;
+  liveShareRequests: Record<Uuid, LiveShareRequestState>;
   bookmarks: Record<Uuid, BookmarkState>;
   invites: Record<Uuid, InviteState>;
   handovers: HandoverNoteState[];

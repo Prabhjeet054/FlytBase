@@ -287,23 +287,69 @@ async function mapCommandToEvent(
     }
 
     case 'live_share.start': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const request = command.payload.requestId
+        ? state.liveShareRequests[command.payload.requestId]
+        : undefined;
+      if (command.payload.requestId && (!request || request.participantId !== participantId)) {
+        throw new CommandRejectedError('not_found', 'That live view request is not for you.');
+      }
       return {
         eventType: 'live_share.started',
         payload: {
           shareId: command.payload.shareId ?? randomUUID(),
           participantId,
           ...(command.payload.url !== undefined ? { url: command.payload.url } : {}),
+          ...(command.payload.source !== undefined ? { source: command.payload.source } : {}),
+          ...(command.payload.requestId !== undefined ? { requestId: command.payload.requestId } : {}),
         },
       };
     }
 
     case 'live_share.stop': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const share = state.liveShares[command.payload.shareId];
+      if (share && share.participantId !== participantId && role !== 'owner' && role !== 'commander') {
+        throw new CommandRejectedError('forbidden', 'Only the sharer or command can stop this live view.');
+      }
       return {
         eventType: 'live_share.stopped',
         payload: {
           shareId: command.payload.shareId,
           stoppedAt: command.occurredAt ?? now,
+          ...(command.payload.reason !== undefined ? { reason: command.payload.reason } : {}),
         },
+      };
+    }
+
+    case 'live_share.request': {
+      if (role !== 'owner' && role !== 'commander') {
+        throw new CommandRejectedError('forbidden', 'Only command can ask for a live view.');
+      }
+      const state = await deps.projections.getOrLoad(incidentId);
+      if (!state.participants[command.payload.participantId]) {
+        throw new CommandRejectedError('not_found', 'That person is not in this incident.');
+      }
+      return {
+        eventType: 'live_share.requested',
+        payload: {
+          requestId: command.payload.requestId ?? randomUUID(),
+          participantId: command.payload.participantId,
+          requestedBy: participantId,
+          requestedAt: command.occurredAt ?? now,
+        },
+      };
+    }
+
+    case 'live_share.decline': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const request = state.liveShareRequests[command.payload.requestId];
+      if (!request || request.participantId !== participantId) {
+        throw new CommandRejectedError('not_found', 'That live view request is not for you.');
+      }
+      return {
+        eventType: 'live_share.declined',
+        payload: { requestId: command.payload.requestId, declinedAt: command.occurredAt ?? now },
       };
     }
 

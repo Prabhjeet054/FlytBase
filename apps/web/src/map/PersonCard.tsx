@@ -26,6 +26,8 @@ export function PersonCard({
   trailShown,
   onMessage,
   onAskDroneWatch,
+  onRequestLiveView,
+  onWatchLive,
   onToggleTrail,
   onClose,
 }: {
@@ -37,6 +39,8 @@ export function PersonCard({
   trailShown: boolean;
   onMessage?: () => void;
   onAskDroneWatch?: () => void;
+  onRequestLiveView?: () => void;
+  onWatchLive?: () => void;
   onToggleTrail: () => void;
   onClose: () => void;
 }) {
@@ -102,6 +106,16 @@ export function PersonCard({
         {onMessage && (
           <button type="button" className="button button-secondary" onClick={onMessage}>
             <Icon name="message" size={15} /> Message
+          </button>
+        )}
+        {onWatchLive && (
+          <button type="button" className="button button-primary" onClick={onWatchLive}>
+            <Icon name="camera" size={15} /> Watch live view
+          </button>
+        )}
+        {!onWatchLive && onRequestLiveView && (
+          <button type="button" className="button button-secondary" onClick={onRequestLiveView}>
+            <Icon name="camera" size={15} /> Can you show me?
           </button>
         )}
         {onAskDroneWatch && (

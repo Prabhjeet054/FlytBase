@@ -141,15 +141,40 @@ export const mediaSharedPayloadSchema = z.object({
     .optional(),
 });
 
+export const liveShareStopReasonSchema = z.enum([
+  'stopped',
+  'time_limit',
+  'left',
+  'disconnected',
+  'low_battery',
+]);
+
 export const liveShareStartedPayloadSchema = z.object({
   shareId: uuidSchema,
   participantId: uuidSchema,
   url: z.string().min(1).optional(),
+  /** 'phone' for a participant's camera sent over the socket frame pipeline. */
+  source: z.enum(['phone', 'link']).optional(),
+  /** Set when the share answers a "Can you show me?" request. */
+  requestId: uuidSchema.optional(),
 });
 
 export const liveShareStoppedPayloadSchema = z.object({
   shareId: uuidSchema,
   stoppedAt: timestampMsSchema,
+  reason: liveShareStopReasonSchema.optional(),
+});
+
+export const liveShareRequestedPayloadSchema = z.object({
+  requestId: uuidSchema,
+  participantId: uuidSchema,
+  requestedBy: uuidSchema,
+  requestedAt: timestampMsSchema,
+});
+
+export const liveShareDeclinedPayloadSchema = z.object({
+  requestId: uuidSchema,
+  declinedAt: timestampMsSchema,
 });
 
 export const alertResolvedPayloadSchema = z.object({

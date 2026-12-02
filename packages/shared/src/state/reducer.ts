@@ -36,6 +36,7 @@ export function createInitialState(): IncidentState {
       resolved: {},
     },
     liveShares: {},
+    liveShareRequests: {},
     bookmarks: {},
     invites: {},
     handovers: [],
@@ -478,24 +479,50 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
     }
 
     case 'live_share.started': {
-      const { shareId, participantId, url } = event.payload;
+      const { shareId, participantId, url, source, requestId } = event.payload;
       draft.liveShares[shareId] = {
         shareId,
         participantId,
         ...(url !== undefined ? { url } : {}),
+        ...(source !== undefined ? { source } : {}),
+        ...(requestId !== undefined ? { requestId } : {}),
         startedAt: event.occurredAt,
         recordedAt: event.recordedAt,
         status: 'active',
       };
+      const request = requestId ? draft.liveShareRequests[requestId] : undefined;
+      if (request) {
+        request.status = 'accepted';
+        request.shareId = shareId;
+      }
+      break;
+    }
+
+    case 'live_share.requested': {
+      const { requestId, participantId, requestedBy, requestedAt } = event.payload;
+      draft.liveShareRequests[requestId] = {
+        requestId,
+        participantId,
+        requestedBy,
+        requestedAt,
+        status: 'pending',
+      };
+      break;
+    }
+
+    case 'live_share.declined': {
+      const request = draft.liveShareRequests[event.payload.requestId];
+      if (request) request.status = 'declined';
       break;
     }
 
     case 'live_share.stopped': {
-      const { shareId, stoppedAt } = event.payload;
+      const { shareId, stoppedAt, reason } = event.payload;
       const share = draft.liveShares[shareId];
       if (share) {
         share.stoppedAt = stoppedAt;
         share.status = 'stopped';
+        if (reason) share.stopReason = reason;
       }
       break;
     }

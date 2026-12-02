@@ -28,6 +28,13 @@ import { useViewerOffline } from '../hooks/useFreshness';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DroneLeavingBanner } from './DroneLeavingBanner';
 import type { LiveViewShare } from './DroneLiveView';
+import {
+  LiveRequestPrompt,
+  LiveShareFeedCards,
+  PhoneLiveSenderBar,
+  PhoneLiveViewer,
+  usePhoneLiveSender,
+} from '../live/PhoneLive';
 import { PhotoComposer, PhotoFeedRow, PhotoUploadsTray } from '../media/PhotoComposer';
 import { photoUploader, usePhotoJobs } from '../media/photoUploader';
 import { droneColor, footprintForMap } from './droneMapModel';
@@ -199,10 +206,16 @@ function FeedPanel({
   handoverAnnouncement,
   incidentId,
   sessionToken,
+  siteId,
+  viewerParticipantId,
+  onOpenLive,
 }: {
   handoverAnnouncement: { text: string; time: string } | null;
   incidentId?: string;
   sessionToken?: string | null;
+  siteId?: string;
+  viewerParticipantId?: string;
+  onOpenLive?: (shareId: string) => void;
 }) {
   const media = useRealtimeStore((state) => state.incidentState.media);
   const messages = useRealtimeStore((state) => state.incidentState.messages);
@@ -230,6 +243,15 @@ function FeedPanel({
         <span className="feed-unread">2 NEW</span>
       </div>
       <div className="feed-list">
+        {incidentId && onOpenLive && (
+          <LiveShareFeedCards
+            incidentId={incidentId}
+            {...(siteId ? { siteId } : {})}
+            sessionToken={sessionToken ?? null}
+            {...(viewerParticipantId ? { selfParticipantId: viewerParticipantId } : {})}
+            onOpen={onOpenLive}
+          />
+        )}
         {incidentId &&
           photos.map((item) => (
             <PhotoFeedRow
@@ -508,7 +530,9 @@ function MobileContent({
   onShareView,
   onSendToParamedics,
   messagePrefill,
+  onOpenLive,
 }: {
+  onOpenLive?: (shareId: string) => void;
   messagePrefill?: { text: string; token: number } | null;
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -575,6 +599,9 @@ function MobileContent({
       handoverAnnouncement={handoverAnnouncement}
       incidentId={incidentId}
       sessionToken={sessionToken}
+      {...(siteId ? { siteId } : {})}
+      {...(viewerParticipantId ? { viewerParticipantId } : {})}
+      {...(onOpenLive ? { onOpenLive } : {})}
     />
   );
 }
@@ -582,6 +609,7 @@ function MobileContent({
 function ActionMenu({ onAction }: { onAction: (action: string) => void }) {
   const actions: { label: string; icon: IconName; action: string }[] = [
     { label: 'Share a photo', icon: 'camera', action: 'Photo sharing' },
+    { label: 'Go live', icon: 'radio', action: 'Go live' },
     { label: 'Mark a place', icon: 'mapPin', action: 'Place marker' },
     { label: 'Send a message', icon: 'message', action: 'Message composer' },
     { label: 'Voice note', icon: 'mic', action: 'Voice note' },
@@ -712,6 +740,15 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const realtimeReceipts = useRealtimeStore((state) => state.incidentState.receipts);
   const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
   const addToast = useUiStore((state) => state.addToast);
+  const [viewingShareId, setViewingShareId] = useState<string | null>(null);
+  const liveNotice = useCallback((text: string) => addToast(text, 'info'), [addToast]);
+  const getRealtimeClient = useCallback(() => realtimeClientRef.current, []);
+  const selfIdForLive = stateQuery.data?.participants.find((participant) => participant.isSelf)?.id;
+  const liveSender = usePhoneLiveSender({
+    getClient: getRealtimeClient,
+    ...(selfIdForLive ? { selfParticipantId: selfIdForLive } : {}),
+    onNotice: liveNotice,
+  });
   const markMapVisible = useCallback(() => setMapVisible(true), []);
   const openDroneFromMap = useCallback((droneId: string) => {
     droneFocusToken.current += 1;
@@ -1168,6 +1205,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       setPhotoOpen(true);
       return;
     }
+    if (action === 'Go live') {
+      void liveSender.start();
+      return;
+    }
     addToast(`${action} is ready to connect.`, 'info');
   }
 
@@ -1190,6 +1231,23 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       data-viewer-offline={viewerOffline ? 'true' : 'false'}
     >
       <ConnectionBanner />
+      <PhoneLiveSenderBar sender={liveSender} />
+      <LiveRequestPrompt
+        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+        onAccept={(requestId) => void liveSender.start(requestId)}
+        onDecline={(requestId) =>
+          void realtimeClientRef.current?.sendCommand('live_share.decline', { requestId })
+        }
+      />
+      {viewingShareId && (
+        <PhoneLiveViewer
+          shareId={viewingShareId}
+          incidentId={incidentId}
+          {...(incident.siteId ? { siteId: incident.siteId } : {})}
+          sessionToken={incidentSessionToken}
+          onClose={() => setViewingShareId(null)}
+        />
+      )}
       <DroneLeavingBanner viewerParticipantId={selfParticipant?.id} viewedDroneId={viewedDroneId} />
       <ZoneChangeWatcher
         selfParticipantId={selfParticipant?.id}
@@ -1498,6 +1556,12 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 setActiveTab('Messages');
                 setSheetLevel(2);
               }}
+              onOpenLiveView={setViewingShareId}
+              onRequestLiveView={(participantId) => {
+                const target = realtimeParticipants[participantId];
+                void realtimeClientRef.current?.sendCommand('live_share.request', { participantId });
+                addToast(`Asked ${target?.displayName ?? 'them'} to show you their camera.`, 'success');
+              }}
               onAskDroneWatch={(participantId) => {
                 const target = realtimeParticipants[participantId];
                 void realtimeClientRef.current?.sendCommand('drone_request.submit', {
@@ -1643,6 +1707,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             handoverAnnouncement={handoverAnnouncement}
             incidentId={incidentId}
             sessionToken={incidentSessionToken}
+            {...(incident.siteId ? { siteId: incident.siteId } : {})}
+            {...(selfParticipant?.id ? { viewerParticipantId: selfParticipant.id } : {})}
+            onOpenLive={setViewingShareId}
           />
           <button
             type="button"
@@ -1718,6 +1785,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 onShareView={(input) => void shareLiveView(input)}
                 onSendToParamedics={sendDetectionToParamedics}
                 messagePrefill={messagePrefill}
+                onOpenLive={setViewingShareId}
               />
             </div>
           </section>

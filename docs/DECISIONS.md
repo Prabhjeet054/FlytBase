@@ -58,6 +58,13 @@ Technical decisions worth remembering.
 - **Alternatives:** Uploading the original file (several MB) and resizing on the server. tus or S3 multipart uploads. A new `media.updated` event type.
 - **Reason:** On a weak signal, every byte saved on the phone matters, and a 15 KB thumbnail reaches command in seconds. Offset-checked chunks make retries idempotent with no extra protocol, and re-emitting `media.shared` (the reducer upserts by media id) avoids a new event type. Upload sessions live in server memory: a server restart during an upload means sending the photo again, which is acceptable for a demo-scale deployment.
 
+### 2026-12-03 — Phone live view uses the drone frame path, not WebRTC
+
+- **Date:** 2026-12-03
+- **Decision:** A phone's live camera is captured to a canvas and sent as 480p JPEG frames (q 0.5) in CSI binary frames over the existing socket, with the participant id as the frame source and stream id `phone`. The server checks that the source is the sender and that they have an active share, then hands frames to the same priority scheduler as drone video (weak viewers get fewer frames or a paused notice) and the same review archive (a keyframe every 5 s). The phone keeps one frame in flight and sets its rate from the ack time and connection quality: 4 fps on a good link, 1 fps on a poor one, a still every 4 s on a bad one. Shares stop after ten minutes (a server timer), when the sharer leaves or their last socket disconnects, or under 15% battery (with a warning at 20%). Command asks with `live_share.request`; the phone answers by starting a share with the `requestId` or with `live_share.decline`. WebRTC is not built.
+- **Alternatives:** WebRTC peer-to-peer with the JPEG path as fallback. MediaRecorder chunks over HTTP.
+- **Reason:** One path means one freshness model, one review archive and one bandwidth policy for every camera, and it degrades to stills on the weak networks the product is for. WebRTC would give smoother video on good networks, but needs TURN servers for phones behind carrier NAT, its own freshness signals and a separate recording path. It stays an optional later step behind a flag. Share timers live in server memory, so a server restart drops them; the phone still ends its share at ten minutes on its own.
+
 ## Template
 
 Copy this block for each entry.

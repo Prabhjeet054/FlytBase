@@ -183,10 +183,22 @@ export const droneRequestCommandPayloadSchema = z.object({
 export const liveShareStartCommandPayloadSchema = z.object({
   shareId: uuidSchema.optional(),
   url: z.string().min(1).optional(),
+  source: z.enum(['phone', 'link']).optional(),
+  requestId: uuidSchema.optional(),
 });
 
 export const liveShareStopCommandPayloadSchema = z.object({
   shareId: uuidSchema,
+  reason: z.enum(['stopped', 'time_limit', 'left', 'low_battery']).optional(),
+});
+
+export const liveShareRequestCommandPayloadSchema = z.object({
+  requestId: uuidSchema.optional(),
+  participantId: uuidSchema,
+});
+
+export const liveShareDeclineCommandPayloadSchema = z.object({
+  requestId: uuidSchema,
 });
 
 export const bookmarkAddCommandPayloadSchema = z.object({
@@ -216,6 +228,8 @@ export const socketCommandSchema = z.discriminatedUnion('type', [
   commandEnvelope('drone_request.submit', droneRequestCommandPayloadSchema),
   commandEnvelope('live_share.start', liveShareStartCommandPayloadSchema),
   commandEnvelope('live_share.stop', liveShareStopCommandPayloadSchema),
+  commandEnvelope('live_share.request', liveShareRequestCommandPayloadSchema),
+  commandEnvelope('live_share.decline', liveShareDeclineCommandPayloadSchema),
   commandEnvelope('bookmark.add', bookmarkAddCommandPayloadSchema),
 ]);
 

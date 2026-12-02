@@ -10,6 +10,8 @@ export const SITE_LABEL_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 16, 14
 export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   site: ['site-fill', 'site-line', 'site-roads', 'site-labels', 'site-icons', 'site-icon-labels'],
   people: [
+    'live-camera-ring',
+    'live-camera-cone',
     'people-accuracy-fill',
     'people-accuracy-line',
     'people-heading',
@@ -74,6 +76,7 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     'people-accuracy',
     'people-clusters',
     'people-trails',
+    'live-cameras',
     'cameras',
     'trails',
     'previous-zones',
@@ -554,6 +557,31 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     layout: {
       'icon-image': 'camera-cone',
       'icon-size': 0.7,
+      'icon-rotate': ['get', 'heading'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+  });
+  // People sharing their phone camera live: a red ring and a cone their way.
+  map.addLayer({
+    id: 'live-camera-ring',
+    type: 'circle',
+    source: 'live-cameras',
+    paint: {
+      'circle-radius': 16,
+      'circle-color': 'rgba(239, 68, 68, 0.18)',
+      'circle-stroke-width': 3,
+      'circle-stroke-color': '#ef4444',
+    },
+  });
+  map.addLayer({
+    id: 'live-camera-cone',
+    type: 'symbol',
+    source: 'live-cameras',
+    layout: {
+      'icon-image': 'camera-cone',
+      'icon-size': 0.8,
       'icon-rotate': ['get', 'heading'],
       'icon-rotation-alignment': 'map',
       'icon-allow-overlap': true,

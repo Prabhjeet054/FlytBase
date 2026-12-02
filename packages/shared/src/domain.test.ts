@@ -125,7 +125,7 @@ describe('priorityOf', () => {
     expect(priorityOf('drone.telemetry.sampled')).toBe(Priority.P3);
     expect(priorityOf('media.shared')).toBe(Priority.P4);
     expect(priorityOf('drone.stream.state')).toBe(Priority.P5);
-    expect(Object.keys(priorityByEventType)).toHaveLength(31);
+    expect(Object.keys(priorityByEventType)).toHaveLength(33);
   });
 
   it('keeps urgent messages at P0 and video frames at P5', () => {
@@ -157,7 +157,7 @@ describe('priorityOf', () => {
     expect(priorityOf('drone.stream.state')).toBe(Priority.P5);
 
     const eventTypes = incidentEventSchema.options.map((option) => option.shape.type.value);
-    expect(eventTypes).toHaveLength(31);
+    expect(eventTypes).toHaveLength(33);
     for (const eventType of eventTypes) {
       expect(priorityOf(eventType)).toBe(priorityByEventType[eventType]);
     }
