@@ -1,0 +1,94 @@
+import type { LatLng } from '@lir/shared';
+import type { SiteFeature } from '../api';
+import type { ParticipantMapPosition } from '../components/MapCanvas';
+import type { DroneMapPosition } from '../components/droneMapModel';
+import type { IncidentState } from '@lir/shared';
+import {
+  cameraFeatures,
+  incidentPoint,
+  mediaFeatures,
+  messagePins,
+  peopleFeatures,
+  trailFeatures,
+  zoneFeatures,
+} from './liveFeatures';
+import type { MapController } from './mapController';
+import { paintDetectionMarker, paintDroneMarker } from './markerElements';
+import { classifySite } from './siteLayers';
+
+export function syncScene(input: {
+  map: MapController;
+  features: readonly SiteFeature[];
+  incident: IncidentState;
+  people: readonly ParticipantMapPosition[];
+  drones: readonly DroneMapPosition[];
+  location?: LatLng;
+  now: number;
+  viewerConnected: boolean;
+  showDrones: boolean;
+  showPins: boolean;
+  pins: Array<{ id: string; droneId: string; lat: number; lng: number; label: string }>;
+  pick: { lat: number; lng: number; label: string } | null;
+  nodes: Map<string, HTMLElement>;
+  onSelectDrone?: (droneId: string) => void;
+  onSelectPin: (id: string) => void;
+}): void {
+  const site = classifySite(input.features);
+  const zones = zoneFeatures(Object.values(input.incident.annotations));
+  input.map.sync('site-structures', site.structures);
+  input.map.sync('site-roads', site.roads);
+  input.map.sync('site-labels', site.labels);
+  input.map.sync('site-icons', site.icons);
+  input.map.sync('people', peopleFeatures(input.people, input.now, input.viewerConnected));
+  input.map.sync('cameras', cameraFeatures(input.drones, input.now));
+  input.map.sync('trails', trailFeatures(input.drones, input.now));
+  input.map.sync('zones', zones.zones);
+  input.map.sync('pins', [...zones.pins, ...messagePins(input.incident.messages)]);
+  input.map.sync('media', mediaFeatures(input.incident.media));
+  input.map.sync('incident-area', zones.incidentArea);
+  input.map.sync(
+    'incident',
+    input.location ? [incidentPoint(input.location.lat, input.location.lng)] : [],
+  );
+  const keep = new Set<string>();
+  if (input.showDrones) {
+    for (const drone of input.drones) {
+      const id = `drone:${drone.id}`;
+      const node = paintDroneMarker(
+        input.nodes.get(id) ?? null,
+        drone,
+        input.now,
+        input.viewerConnected,
+        input.onSelectDrone,
+      );
+      input.nodes.set(id, node);
+      input.map.placeMarker(id, drone.lng, drone.lat, node);
+      keep.add(id);
+    }
+  }
+  if (input.showPins) {
+    for (const pin of input.pins) {
+      const id = `pin:${pin.id}`;
+      const node = paintDetectionMarker(
+        (input.nodes.get(id) as HTMLButtonElement | null) ?? null,
+        pin.label,
+        () => input.onSelectPin(pin.id),
+      );
+      input.nodes.set(id, node);
+      input.map.placeMarker(id, pin.lng, pin.lat, node);
+      keep.add(id);
+    }
+  }
+  if (input.pick) {
+    const node = input.nodes.get('pulse') ?? document.createElement('span');
+    node.className = 'map-point-pulse';
+    node.dataset.groundPick = 'true';
+    node.dataset.lat = String(input.pick.lat);
+    node.dataset.lng = String(input.pick.lng);
+    node.setAttribute('aria-label', input.pick.label);
+    input.nodes.set('pulse', node);
+    input.map.placeMarker('pulse', input.pick.lng, input.pick.lat, node);
+    keep.add('pulse');
+  }
+  input.map.dropMarkers(keep);
+}

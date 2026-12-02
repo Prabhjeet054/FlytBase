@@ -16,11 +16,10 @@ export default defineConfig({
       registerType: 'autoUpdate',
       manifest: false,
       workbox: {
-        globPatterns: ['**/*.{html,js,css,svg,png,ico,woff2}'],
+        globPatterns: ['**/*.{html,js,mjs,css,svg,png,ico,woff2}'],
         importScripts: ['/clear-incident-cache.js'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//],
-        runtimeCaching: [],
       },
     }),
   ],

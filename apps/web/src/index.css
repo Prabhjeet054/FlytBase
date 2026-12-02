@@ -3864,6 +3864,14 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.incident-map .map-site-chip {
+  top: auto;
+  bottom: 60px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+}
+
 .map-site-error {
   top: auto;
   bottom: 40px;
@@ -5465,6 +5473,116 @@ input:focus-visible {
 
 .detection-popup {
   z-index: 6;
+}
+
+.incident-map {
+  overflow: clip;
+}
+
+.incident-map > .incident-map-canvas {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.incident-map .maplibregl-ctrl button {
+  width: 44px;
+  height: 44px;
+}
+
+.map-tool-stack {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: calc(100% - 72px);
+}
+
+.map-tool,
+.map-layer-menu button,
+.map-context-menu button,
+.map-layer-menu label {
+  min-height: 44px;
+}
+
+.map-tool,
+.map-context-menu button {
+  border: 0;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 14px;
+}
+
+.map-layer-menu,
+.map-context-menu {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(280px, calc(100% - 16px));
+  padding: 12px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 14px;
+}
+
+.map-layer-menu {
+  top: 156px;
+  left: 12px;
+  max-height: calc(100% - 168px);
+  overflow: auto;
+}
+
+.map-layer-menu fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.map-layer-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-context-menu {
+  transform: translate(8px, 8px);
+}
+
+.map-point-pulse {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.7);
+  animation: map-point-pulse 1.4s ease-out infinite;
+}
+
+@keyframes map-point-pulse {
+  70% {
+    box-shadow: 0 0 0 18px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.maplibregl-marker .drone-map-pin,
+.maplibregl-marker .detection-map-pin {
+  position: relative;
+  margin: 0;
 }
 
 .message-pin {

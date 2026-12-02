@@ -10,6 +10,7 @@ const MIN_THROUGHPUT_BYTES = 1_024;
 export interface NetworkInformationLike {
   effectiveType?: string;
   downlink?: number;
+  saveData?: boolean;
   addEventListener?(type: string, listener: () => void): void;
   removeEventListener?(type: string, listener: () => void): void;
 }

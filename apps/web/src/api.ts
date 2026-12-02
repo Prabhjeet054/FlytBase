@@ -375,7 +375,41 @@ export function getParticipantIncident(id: string) {
         authorization: `Bearer ${getIncidentSessionToken(id) ?? ''}`,
       },
     },
-  );
+  )
+    .then((view) => {
+      rememberIncidentView(id, view);
+      return view;
+    })
+    .catch((error: unknown) => {
+      const cached = recallIncidentView(id);
+      if (cached && typeof navigator !== 'undefined' && navigator.onLine === false) return cached;
+      throw error;
+    });
+}
+
+function incidentViewKey(id: string): string {
+  return `incident-view:${id}`;
+}
+
+function rememberIncidentView(
+  id: string,
+  view: { incident: IncidentSummary; serverTime: number },
+): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(incidentViewKey(id), JSON.stringify(view));
+}
+
+function recallIncidentView(id: string): { incident: IncidentSummary; serverTime: number } | null {
+  if (typeof localStorage === 'undefined') return null;
+  const raw = localStorage.getItem(incidentViewKey(id));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { incident?: IncidentSummary; serverTime?: number };
+    if (!parsed.incident || typeof parsed.incident.location?.lat !== 'number') return null;
+    return { incident: parsed.incident, serverTime: parsed.serverTime ?? 0 };
+  } catch {
+    return null;
+  }
 }
 
 export function getIncidentState(id: string, sessionToken: string) {

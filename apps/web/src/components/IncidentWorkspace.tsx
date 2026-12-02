@@ -29,6 +29,7 @@ import { DroneLeavingBanner } from './DroneLeavingBanner';
 import type { LiveViewShare } from './DroneLiveView';
 import { droneColor, footprintForMap } from './droneMapModel';
 import { setGroundPick } from './liveViewSelection';
+import { pinShareLink } from '../map/pinLink';
 import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
@@ -40,7 +41,7 @@ import { RealtimeClient, useRealtimeStore, type ConnectionState } from '../realt
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 
-const MapCanvas = lazy(() => import('./MapCanvas'));
+const IncidentMap = lazy(() => import('../map/IncidentMap'));
 const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
 
 type WorkspaceMode = 'operator' | 'participant';
@@ -1033,6 +1034,29 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     });
   }, []);
 
+  const sharePoint = useCallback((point: { lat: number; lng: number }) => {
+    const link = pinShareLink(window.location.href, point);
+    void realtimeClientRef.current?.sendCommand('message.send', {
+      audience: { type: 'all' },
+      priority: 'normal',
+      requiresAck: false,
+      body: `Shared a point ${link}`,
+      attachments: [],
+      context: { lat: point.lat, lng: point.lng },
+    });
+  }, []);
+
+  const askDroneToLook = useCallback((point: { lat: number; lng: number }) => {
+    void realtimeClientRef.current?.sendCommand('message.send', {
+      audience: { type: 'all' },
+      priority: 'normal',
+      requiresAck: false,
+      body: 'Ask drone to look here',
+      attachments: [],
+      context: { lat: point.lat, lng: point.lng },
+    });
+  }, []);
+
   const shareLiveView = useCallback(
     async (input: LiveViewShare) => {
       if (!incidentSessionToken) return;
@@ -1362,7 +1386,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </div>
             }
           >
-            <MapCanvas
+            <IncidentMap
               siteId={incident.siteId}
               incidentId={incident.id}
               sessionToken={incidentSessionToken}
@@ -1420,7 +1444,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               })}
               onSelectDrone={openDroneFromMap}
               onSendToParamedics={sendDetectionToParamedics}
-              manualPlacementEnabled={manualPlacementEnabled}
+              onMarkPlace={markPlace}
+              onSharePoint={sharePoint}
+              onAskDroneLook={askDroneToLook}
               onManualPosition={(position) => {
                 savePosition(position, 'manual');
                 setManualPlacementEnabled(false);
