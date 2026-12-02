@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T15:32:36.396Z",
+  "generatedAt": "2026-12-02T16:10:19.041Z",
   "project": "pixel-7",
   "measurements": [
     {
@@ -16,19 +16,19 @@
   "edgeUrgentAndVideo": {
     "networkProfile": "edge",
     "configuredDownloadBps": 100000,
-    "urgentLatencyMs": 214,
+    "urgentLatencyMs": 217,
     "urgentLatencyLimitMs": 3000,
     "mobileObservedVideoFps": 1,
     "serverReportedVideoFps": 1,
     "videoFpsLimit": 1,
     "phoneSocket": {
-      "socketId": "YHx--CbrXDEKcrvxAAAC",
-      "incidentId": "bb78dbb0-78f9-408b-83de-ba3525638946",
-      "participantId": "a52443f9-09bd-48db-9a7e-63d0b12afb4a",
+      "socketId": "2HtHsymEFeL-ZOEGAAAC",
+      "incidentId": "be2256f2-64c2-4a2f-8b36-02c6d2ba7964",
+      "participantId": "cf06baa2-6f56-40f9-9585-3a9a892d5881",
       "role": "field",
       "quality": "bad",
       "downlinkMbps": 0.1,
-      "rttMs": 8,
+      "rttMs": 3,
       "tickBudgetBytes": 625,
       "writeBufferLength": 0,
       "queuedBytesByPriority": {
@@ -37,7 +37,7 @@
         "P2": 0,
         "P3": 0,
         "P4": 0,
-        "P5": 0
+        "P5": 1052
       },
       "queuedCountsByPriority": {
         "P0": 1,
@@ -45,10 +45,10 @@
         "P2": 0,
         "P3": 0,
         "P4": 0,
-        "P5": 0
+        "P5": 1
       },
       "pendingP0Acks": 1,
-      "droppedFrames": 4,
+      "droppedFrames": 3,
       "coalescedItems": 0,
       "sentItems": 6,
       "sentBytes": 10997,
@@ -57,9 +57,9 @@
       "videoMode": "thumbnail_5s"
     },
     "ownerSocket": {
-      "socketId": "MKzFby5-7D4PN6eNAAAB",
-      "incidentId": "bb78dbb0-78f9-408b-83de-ba3525638946",
-      "participantId": "9795392c-5b5d-4850-97d9-46168685728e",
+      "socketId": "ZhQGO3T1QnB0-uXqAAAB",
+      "incidentId": "be2256f2-64c2-4a2f-8b36-02c6d2ba7964",
+      "participantId": "43db9a14-c105-461e-b2d8-be28800d5af8",
       "role": "owner",
       "quality": "good",
       "downlinkMbps": null,

@@ -10,10 +10,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@lir/shared": "workspace:*"
+    "@lir/shared": "workspace:*",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "@types/ws": "8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }
