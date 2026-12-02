@@ -23,6 +23,7 @@ import {
 import {
   realtimeStore,
   type ConnectionState,
+  type LiveParticipantPosition,
   type PresenceDeltaItem,
   type RealtimeStoreApi,
   type RealtimeStoreState,
@@ -357,17 +358,30 @@ export class RealtimeClient {
     };
 
     await this.outbox.enqueue(command);
-    this.store.getState().markCommandSending(command);
+    const online = this.isOnline();
+    if (type === 'position.sample' && !online) {
+      // Offline: keep a thinned track plus the latest point, not every fix.
+      const remaining = await this.outbox.coalescePositions(this.incidentId);
+      this.store.getState().setOutbox(remaining);
+    } else {
+      this.store.getState().markCommandSending(command);
+    }
 
-    if (
-      this.socket?.connected &&
-      this.store.getState().connectionState === 'connected' &&
-      !isNavigatorOffline()
-    ) {
+    if (online) {
       this.dispatchCommand(command);
     }
 
     return command.clientId;
+  }
+
+  /** True when commands go straight to the server rather than into the outbox. */
+  isOnline(): boolean {
+    return Boolean(
+      this.socket?.connected &&
+        this.store.getState().connectionState === 'connected' &&
+        !isNavigatorOffline() &&
+        !this.networkOffline,
+    );
   }
 
   async flushOutbox(): Promise<void> {
@@ -536,6 +550,12 @@ export class RealtimeClient {
           ...(camera.success ? { camera: camera.data } : {}),
         });
       }
+    });
+
+    socket.on('participant.position.live', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
+      const position = parseLivePosition(raw);
+      if (position) this.store.getState().applyLivePosition(position);
     });
 
     socket.on('presence.delta', (raw: unknown) => {
@@ -782,4 +802,31 @@ export class RealtimeClient {
       this.onConnectionChangeListener = null;
     }
   }
+}
+
+function parseLivePosition(raw: unknown): LiveParticipantPosition | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.participantId !== 'string' ||
+    typeof value.lat !== 'number' ||
+    typeof value.lng !== 'number' ||
+    typeof value.capturedAt !== 'number' ||
+    typeof value.receivedAt !== 'number'
+  ) {
+    return null;
+  }
+  const optionalNumber = (key: string) =>
+    typeof value[key] === 'number' ? { [key]: value[key] as number } : {};
+  return {
+    participantId: value.participantId,
+    lat: value.lat,
+    lng: value.lng,
+    capturedAt: value.capturedAt,
+    receivedAt: value.receivedAt,
+    ...optionalNumber('accuracyM'),
+    ...optionalNumber('headingDeg'),
+    ...optionalNumber('speedMps'),
+    ...(value.source === 'gps' || value.source === 'manual' ? { source: value.source } : {}),
+  };
 }

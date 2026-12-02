@@ -320,6 +320,9 @@ model PositionSample {
   lng         Float
   accuracy    Float?
   heading     Float?
+  speed       Float?
+  source      String?
+  queued      Boolean @default(false)
   capturedAt  BigInt
   receivedAt  BigInt
 

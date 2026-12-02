@@ -89,6 +89,57 @@ function trailFromEvent(
   };
 }
 
+export const PERSON_TRAIL_KEEP_MS = 5 * 60_000;
+const PERSON_TRAIL_MAX_POINTS = 400;
+
+export interface LiveParticipantPosition {
+  participantId: string;
+  lat: number;
+  lng: number;
+  accuracyM?: number;
+  headingDeg?: number;
+  speedMps?: number;
+  source?: 'gps' | 'manual';
+  capturedAt: number;
+  receivedAt: number;
+}
+
+/** Insert by capture time so a backfilled offline track lands in the gap it covers. */
+export function insertPersonTrail(
+  points: DroneTrailPoint[] | undefined,
+  point: DroneTrailPoint,
+  newestCapturedAt: number = point.capturedAt,
+): DroneTrailPoint[] {
+  const cutoff = Math.max(newestCapturedAt, point.capturedAt) - PERSON_TRAIL_KEEP_MS;
+  const next = (points ?? []).filter((item) => item.capturedAt >= cutoff);
+  if (point.capturedAt < cutoff) return next;
+  if (next.some((item) => item.capturedAt === point.capturedAt)) return next;
+  let index = next.length;
+  while (index > 0 && next[index - 1]!.capturedAt > point.capturedAt) index -= 1;
+  next.splice(index, 0, point);
+  return next.length > PERSON_TRAIL_MAX_POINTS
+    ? next.slice(next.length - PERSON_TRAIL_MAX_POINTS)
+    : next;
+}
+
+function personTrailFromEvent(
+  event: IncidentEvent,
+  trails: Record<string, DroneTrailPoint[]>,
+): Record<string, DroneTrailPoint[]> {
+  if (event.type !== 'position.sampled' || !('participantId' in event.payload)) return trails;
+  if (event.payload.source === 'manual') return trails;
+  const { participantId, lat, lng, capturedAt } = event.payload;
+  const existing = trails[participantId];
+  return {
+    ...trails,
+    [participantId]: insertPersonTrail(
+      existing,
+      { lat, lng, capturedAt },
+      existing?.at(-1)?.capturedAt,
+    ),
+  };
+}
+
 export interface RealtimeStoreState {
   incidentId: string | null;
   incidentState: IncidentState;
@@ -103,6 +154,9 @@ export interface RealtimeStoreState {
   commandStatuses: Record<string, TrackedCommand>;
   presenceMeta: Record<string, PresenceDeltaItem>;
   droneTrails: Record<string, DroneTrailPoint[]>;
+  /** Last five minutes of each participant's GPS track (manual fixes excluded). */
+  personTrails: Record<string, DroneTrailPoint[]>;
+  applyLivePosition: (position: LiveParticipantPosition) => void;
   reset: (incidentId?: string | null) => void;
   setConnectionState: (connectionState: ConnectionState, quality?: ConnectionQuality) => void;
   setNetworkMetrics: (metrics: {
@@ -177,6 +231,7 @@ export function createRealtimeStore() {
     commandStatuses: {},
     presenceMeta: {},
     droneTrails: {},
+    personTrails: {},
     pausedVideoByDrone: {},
     videoFramesByDrone: {},
     videoFramesByStream: {},
@@ -196,6 +251,7 @@ export function createRealtimeStore() {
         commandStatuses: {},
         presenceMeta: {},
         droneTrails: {},
+        personTrails: {},
         pausedVideoByDrone: {},
         videoFramesByDrone: {},
         videoFramesByStream: {},
@@ -291,6 +347,7 @@ export function createRealtimeStore() {
             incidentState: next,
             lastEventAt: Date.now(),
             droneTrails: trailFromEvent(event, get().droneTrails),
+            personTrails: personTrailFromEvent(event, get().personTrails),
           });
         }
         return { gap: null };
@@ -307,6 +364,7 @@ export function createRealtimeStore() {
     applyEventsBatch: (events) => {
       let current = get().incidentState;
       let trails = get().droneTrails;
+      let people = get().personTrails;
       let changed = false;
       for (const event of events) {
         try {
@@ -315,11 +373,17 @@ export function createRealtimeStore() {
             current = next;
             changed = true;
             trails = trailFromEvent(event, trails);
+            people = personTrailFromEvent(event, people);
           }
         } catch (error) {
           if (error instanceof GapError) {
             if (changed) {
-              set({ incidentState: current, lastEventAt: Date.now(), droneTrails: trails });
+              set({
+                incidentState: current,
+                lastEventAt: Date.now(),
+                droneTrails: trails,
+                personTrails: people,
+              });
             }
             return {
               gap: { expectedSeq: error.expectedSeq, actualSeq: error.actualSeq },
@@ -329,7 +393,12 @@ export function createRealtimeStore() {
         }
       }
       if (changed) {
-        set({ incidentState: current, lastEventAt: Date.now(), droneTrails: trails });
+        set({
+          incidentState: current,
+          lastEventAt: Date.now(),
+          droneTrails: trails,
+          personTrails: people,
+        });
       }
       return { gap: null };
     },
@@ -364,6 +433,42 @@ export function createRealtimeStore() {
         };
       });
     },
+
+    applyLivePosition: (position) =>
+      set((state) => {
+        const existing = state.incidentState.participants[position.participantId];
+        if (!existing || existing.leftAt !== undefined) return state;
+        const isNewer =
+          !existing.position || position.capturedAt >= existing.position.capturedAt;
+        const { participantId, ...rest } = position;
+        return {
+          incidentState: isNewer
+            ? {
+                ...state.incidentState,
+                participants: {
+                  ...state.incidentState.participants,
+                  [participantId]: {
+                    ...existing,
+                    position: rest,
+                    lastSeenAt: Math.max(existing.lastSeenAt, position.receivedAt),
+                  },
+                },
+              }
+            : state.incidentState,
+          personTrails:
+            position.source === 'manual'
+              ? state.personTrails
+              : {
+                  ...state.personTrails,
+                  [participantId]: insertPersonTrail(
+                    state.personTrails[participantId],
+                    { lat: position.lat, lng: position.lng, capturedAt: position.capturedAt },
+                    state.personTrails[participantId]?.at(-1)?.capturedAt,
+                  ),
+                },
+          lastEventAt: Date.now(),
+        };
+      }),
 
     applyLiveTelemetry: (payload) =>
       set((state) => {

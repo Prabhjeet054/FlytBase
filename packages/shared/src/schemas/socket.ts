@@ -162,10 +162,15 @@ export const annotationRemoveCommandPayloadSchema = z.object({
   annotationId: uuidSchema,
 });
 
-export const positionSampleCommandPayloadSchema = positionSchema.options[0].omit({
-  participantId: true,
-  receivedAt: true,
-});
+export const positionSampleCommandPayloadSchema = positionSchema.options[0]
+  .omit({
+    participantId: true,
+    receivedAt: true,
+  })
+  .extend({
+    /** Captured while offline and sent later from the outbox; capturedAt may be minutes old. */
+    queued: z.boolean().optional(),
+  });
 
 export const droneRequestCommandPayloadSchema = z.object({
   id: uuidSchema.optional(),

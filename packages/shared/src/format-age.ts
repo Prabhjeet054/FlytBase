@@ -17,3 +17,12 @@ export function formatAge(ms: number): string {
   }
   return `${Math.floor(age / DAY_MS)}d`;
 }
+
+/** Age in words for sentences such as "set by hand 4 min ago". */
+export function formatAgeWords(ms: number): string {
+  const age = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (age < MINUTE_MS) return `${Math.floor(age / SECOND_MS)} s`;
+  if (age < HOUR_MS) return `${Math.floor(age / MINUTE_MS)} min`;
+  if (age < DAY_MS) return `${Math.floor(age / HOUR_MS)} h`;
+  return `${Math.floor(age / DAY_MS)} d`;
+}

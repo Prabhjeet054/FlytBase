@@ -32,11 +32,18 @@ export { OutboxStore } from './outbox';
 export type { OutboxCommand, OutboxStorage } from './outbox';
 export { ConnectionQualityTracker, estimatePayloadBytes, getNavigatorConnection } from './quality';
 export type { ConnectionQuality, NetworkInformationLike } from './quality';
-export { createRealtimeStore, realtimeStore, useRealtimeStore } from './store';
+export {
+  PERSON_TRAIL_KEEP_MS,
+  createRealtimeStore,
+  insertPersonTrail,
+  realtimeStore,
+  useRealtimeStore,
+} from './store';
 export type {
   CommandDeliveryStatus,
   ConnectionState,
   GapRange,
+  LiveParticipantPosition,
   PresenceDeltaItem,
   RealtimeStoreApi,
   RealtimeStoreState,

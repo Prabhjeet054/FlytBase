@@ -1,4 +1,4 @@
-import type { SocketCommandType } from '@lir/shared';
+import { thinQueuedTrack, type SocketCommandType } from '@lir/shared';
 import { createStore, del, get, set } from 'idb-keyval';
 
 export interface OutboxCommand {
@@ -94,9 +94,39 @@ export class OutboxStore {
     });
   }
 
+  /**
+   * Keep only a thinned track of queued position samples: one per window plus the
+   * latest. Other commands are untouched and keep their order.
+   */
+  async coalescePositions(incidentId: string, windowMs?: number): Promise<OutboxCommand[]> {
+    return this.runSerialized(incidentId, async () => {
+      const existing = (await this.storage.get<OutboxCommand[]>(outboxKey(incidentId))) ?? [];
+      const positions = existing.filter((item) => item.type === 'position.sample');
+      if (positions.length <= 1) return existing;
+      const kept = new Set(
+        thinQueuedTrack(
+          positions.map((item) => ({ item, capturedAt: positionCapturedAt(item) })),
+          windowMs,
+        ).map((entry) => entry.item.clientId),
+      );
+      const updated = existing.filter(
+        (item) => item.type !== 'position.sample' || kept.has(item.clientId),
+      );
+      if (updated.length !== existing.length) {
+        await this.storage.set(outboxKey(incidentId), updated);
+      }
+      return updated;
+    });
+  }
+
   async clear(incidentId: string): Promise<void> {
     return this.runSerialized(incidentId, async () => {
       await this.storage.del(outboxKey(incidentId));
     });
   }
+}
+
+function positionCapturedAt(command: OutboxCommand): number {
+  const payload = command.payload as { capturedAt?: unknown } | null;
+  return typeof payload?.capturedAt === 'number' ? payload.capturedAt : command.createdAt;
 }

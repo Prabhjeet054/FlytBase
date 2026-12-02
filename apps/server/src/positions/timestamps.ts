@@ -9,7 +9,9 @@ export function normalizeSampleTimestamps(
   serverTime: number,
   logger?: SampleTimestampLogger,
   context?: Record<string, unknown>,
+  options?: { maxPastMs?: number },
 ): { capturedAt: number; receivedAt: number; clockCorrected: boolean } {
+  const maxPastMs = options?.maxPastMs ?? MAX_SOURCE_CLOCK_SKEW_MS;
   const receivedAt = serverTime;
   if (capturedAt === undefined) {
     return { capturedAt: receivedAt, receivedAt, clockCorrected: false };
@@ -21,7 +23,7 @@ export function normalizeSampleTimestamps(
     );
     return { capturedAt: receivedAt, receivedAt, clockCorrected: true };
   }
-  if (receivedAt - capturedAt > MAX_SOURCE_CLOCK_SKEW_MS) {
+  if (receivedAt - capturedAt > maxPastMs) {
     logger?.warn(
       { ...context, capturedAt, receivedAt, skewMs: capturedAt - receivedAt },
       'Source clock skew exceeds 60s; using server receivedAt',

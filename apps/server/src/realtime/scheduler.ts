@@ -524,6 +524,31 @@ export class PrioritySendScheduler {
     }
   }
 
+  /**
+   * Push a participant's latest sample to everyone else in the incident on P2.
+   * Coalesced per participant: a slow viewer only ever gets the newest point.
+   */
+  enqueueLivePosition(
+    incidentId: string,
+    payload: { participantId: string } & Record<string, unknown>,
+    excludeSocketId?: string,
+  ): void {
+    const byteSize = estimateJsonBytes(payload);
+    for (const state of this.sockets.values()) {
+      if (state.incidentId !== incidentId) continue;
+      if (excludeSocketId && state.socket.id === excludeSocketId) continue;
+      this.enqueueForSocket(state, {
+        id: `live-position:${payload.participantId}:${randomUUID()}`,
+        priority: Priority.P2,
+        eventName: 'participant.position.live',
+        payload,
+        byteSize,
+        enqueuedAt: this.now(),
+        coalesceKey: `position-live:${payload.participantId}`,
+      });
+    }
+  }
+
   deliverCachedFrame(socketId: string, droneId: string, streamId: string): boolean {
     const state = this.sockets.get(socketId);
     if (!state) return false;

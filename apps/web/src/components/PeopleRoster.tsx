@@ -173,7 +173,9 @@ function RosterParticipantRow({
           </span>
           <Icon name={deviceIcon(participant.deviceKind)} size={14} />
           {isLeft && <span>Left at {formatLeftTime(participant.leftAt!)}</span>}
-          {effectivePosition ? (
+          {participant.role === 'remote' && !effectivePosition ? (
+            <span className="roster-remote-place">Remote — Command post</span>
+          ) : effectivePosition ? (
             <span title={positionFreshness.label}>
               Position {formatAge(positionFreshness.ageMs ?? 0)} ago
             </span>
@@ -183,7 +185,10 @@ function RosterParticipantRow({
           {effectivePosition && (
             <span>{formatDistance(distanceMeters(incidentLocation, effectivePosition))}</span>
           )}
-          {!effectivePosition && <span>Distance —</span>}
+          {!effectivePosition && participant.role !== 'remote' && <span>Distance —</span>}
+          {effectivePosition?.source === 'manual' && (
+            <span className="roster-manual-place">Set by hand</span>
+          )}
           {participant.batteryPercent !== null && (
             <span className="roster-battery">
               <Icon name="battery" size={14} /> {participant.batteryPercent}%

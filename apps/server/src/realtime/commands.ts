@@ -3,6 +3,7 @@ import {
   socketCommandSchema,
   type IncidentEventType,
   type SocketCommand,
+  type SocketCommandOf,
   type SocketCommandReply,
 } from '@lir/shared';
 import type { PrismaClient } from '@prisma/client';
@@ -10,7 +11,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Socket } from 'socket.io';
 import { EventRejected } from '../events/errors.js';
 import type { EventStore } from '../events/eventStore.js';
-import { normalizeSampleTimestamps } from '../positions/timestamps.js';
+import { recordPosition, type RecordedPosition } from '../positions/recordPosition.js';
 import type { IncidentProjectionManager } from './projections.js';
 
 export class DuplicateClientCommandError extends Error {
@@ -38,6 +39,12 @@ export interface SocketCommandDeps {
   eventStore: EventStore;
   projections: IncidentProjectionManager;
   logger: FastifyBaseLogger;
+  /** Push a participant sample to everyone else live, even when the log thins it out. */
+  onLivePosition?: (
+    incidentId: string,
+    live: Extract<RecordedPosition['live'], { participantId: string }>,
+    fromSocketId: string,
+  ) => void;
 }
 
 export async function handleSocketCommand(
@@ -99,6 +106,11 @@ export async function handleSocketCommand(
     }
 
     const now = Date.now();
+    if (command.type === 'position.sample') {
+      const seq = await handlePositionSample(deps, socket, command, incidentId, participantId, now);
+      replySuccess(command.clientId, seq);
+      return;
+    }
     const { eventType, payload } = await mapCommandToEvent(deps, {
       command,
       incidentId,
@@ -247,20 +259,7 @@ async function mapCommandToEvent(
     }
 
     case 'position.sample': {
-      const timestamps = normalizeSampleTimestamps(command.payload.capturedAt, now, deps.logger, {
-        kind: 'position',
-        incidentId,
-        participantId,
-      });
-      return {
-        eventType: 'position.sampled',
-        payload: {
-          ...command.payload,
-          participantId,
-          capturedAt: timestamps.capturedAt,
-          receivedAt: timestamps.receivedAt,
-        },
-      };
+      throw new CommandRejectedError('invalid_payload', 'Position samples use their own path.');
     }
 
     case 'receipt.update': {
@@ -323,6 +322,60 @@ async function mapCommandToEvent(
       };
     }
   }
+}
+
+/**
+ * Store the raw sample, log a thinned position.sampled event, and push the sample
+ * to everyone else on P2 (coalesced per participant by the scheduler).
+ * Returns the seq to acknowledge: the new event, or the latest seq when thinned out.
+ */
+async function handlePositionSample(
+  deps: SocketCommandDeps,
+  socket: Socket,
+  command: SocketCommandOf<'position.sample'>,
+  incidentId: string,
+  participantId: string,
+  now: number,
+): Promise<number> {
+  const payload = command.payload;
+  const recorded = await recordPosition(deps.prisma, deps.eventStore, {
+    incidentId,
+    subjectKind: 'participant',
+    subjectId: participantId,
+    lat: payload.lat,
+    lng: payload.lng,
+    ...(payload.accuracyM !== undefined ? { accuracy: payload.accuracyM } : {}),
+    ...(payload.headingDeg !== undefined ? { heading: payload.headingDeg } : {}),
+    ...(payload.speedMps !== undefined ? { speed: payload.speedMps } : {}),
+    source: payload.source ?? 'gps',
+    capturedAt: payload.capturedAt,
+    receivedAt: now,
+    queued: payload.queued ?? false,
+    actor: { kind: 'participant', id: participantId },
+    occurredAt: command.occurredAt ?? now,
+    logger: deps.logger,
+  });
+  if (!payload.queued && 'participantId' in recorded.live) {
+    deps.onLivePosition?.(incidentId, recorded.live, socket.id);
+  }
+  const seq =
+    recorded.event?.seq ?? (await deps.projections.getOrLoad(incidentId)).lastSeq;
+  if (typeof deps.prisma.clientCommand?.create === 'function') {
+    await deps.prisma.clientCommand
+      .create({
+        data: {
+          incidentId,
+          clientId: command.clientId,
+          seq,
+          type: command.type,
+          createdAt: BigInt(now),
+        },
+      })
+      .catch((error: unknown) => {
+        if (!isClientIdUniqueViolation(error)) throw error;
+      });
+  }
+  return seq;
 }
 
 function isClientIdUniqueViolation(error: unknown): boolean {

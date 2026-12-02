@@ -5,7 +5,7 @@ export const SHARED_OK = true;
 
 export type SharedPackageName = typeof sharedPackageName;
 
-export { formatAge } from './format-age.js';
+export { formatAge, formatAgeWords } from './format-age.js';
 export {
   CSI_DETECTION_LABELS,
   CSI_DRONE_EVENT_KINDS,
@@ -81,6 +81,20 @@ export {
   toEnu,
 } from './geo/footprint.js';
 export type { CameraBasis, CameraPose, ImagePoint, Vec3 } from './geo/footprint.js';
+export {
+  POSITION_SHARING,
+  decidePositionSend,
+  headingFromOrientation,
+  normalizeDeg,
+  thinQueuedTrack,
+} from './position/sharing.js';
+export type {
+  PositionSendDecision,
+  PositionSendInput,
+  PositionSendReason,
+  SentFix,
+  TimedPoint,
+} from './position/sharing.js';
 export { Priority, priorityByEventType, priorityOf } from './priority.js';
 export {
   alertKindSchema,

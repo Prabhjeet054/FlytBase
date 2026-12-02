@@ -181,7 +181,14 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
     socket.on('command', (payload: unknown, ack?: unknown) => {
       void handleSocketCommand(
-        { prisma, eventStore, projections, logger: app.log },
+        {
+          prisma,
+          eventStore,
+          projections,
+          logger: app.log,
+          onLivePosition: (id, live, fromSocketId) =>
+            scheduler.enqueueLivePosition(id, live, fromSocketId),
+        },
         socket,
         payload,
         typeof ack === 'function' ? (ack as (reply: unknown) => void) : undefined,
