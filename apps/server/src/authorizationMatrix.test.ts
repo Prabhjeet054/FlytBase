@@ -53,6 +53,9 @@ const routeContracts: RouteContract[] = [
   { method: 'GET', url: '/api/incidents/:id' },
   { method: 'GET', url: '/api/incidents/:id/state' },
   { method: 'GET', url: '/api/incidents/:id/drones' },
+  { method: 'GET', url: '/api/incidents/:id/drones/available', ownerOnly: true },
+  { method: 'POST', url: '/api/incidents/:id/drones/:droneId/attach', ownerOnly: true },
+  { method: 'POST', url: '/api/incidents/:id/drones/:droneId/detach', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/events' },
   { method: 'GET', url: '/api/incidents/:id/realtime-stats', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/drones/stream/start', ownerOnly: true },
@@ -98,6 +101,7 @@ function urlFor(template: string, incidentId: string): string {
     mediaId,
     handoverId: 'aa5ac055-3573-4f90-b2d7-8fd90f0537b1',
     participantId: fieldParticipantId,
+    droneId: '33333333-3333-4333-8333-333333333301',
     siteId: 'chemical-site',
   };
   return template.replace(/:([A-Za-z]+)/g, (_match, key: string) => {

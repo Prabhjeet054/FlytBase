@@ -365,6 +365,11 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
       const { droneId, name, detail } = event.payload;
       const drone = draft.drones[droneId];
       if (drone) {
+        if (name === 'link_lost') {
+          drone.status = 'disconnected';
+        } else if (name === 'link_restored') {
+          drone.status = 'connected';
+        }
         drone.warnings.push({
           name,
           ...(detail !== undefined ? { detail } : {}),

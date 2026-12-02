@@ -401,7 +401,17 @@ function MobileContent({
       />
     );
   }
-  if (tab === 'Drones') return <DronesPanel drones={drones} onRequestStill={onRequestStill} />;
+  if (tab === 'Drones') {
+    return (
+      <DronesPanel
+        drones={drones}
+        incidentId={incidentId}
+        sessionToken={sessionToken}
+        canManageDrones={canSendUrgent}
+        onRequestStill={onRequestStill}
+      />
+    );
+  }
   if (tab === 'Messages') {
     return <MessagesPanel canSendUrgent={canSendUrgent} onSendMessage={onSendMessage} />;
   }
@@ -591,6 +601,12 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
           void queryClient.invalidateQueries({ queryKey: ['ops', 'incidents'] });
         }
         return;
+      }
+      if (event.type === 'drone.registered' || event.type === 'drone.removed') {
+        void queryClient.invalidateQueries({ queryKey: ['incident-drones', incidentId] });
+        void queryClient.invalidateQueries({
+          queryKey: ['incident-drones-available', incidentId],
+        });
       }
       if (!rosterEventTypes.includes(event.type)) return;
       if (event.type === 'participant.joined') {
@@ -1074,7 +1090,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             sessionToken={incidentSessionToken}
           />
           <PanelDivider />
-          <DronesPanel drones={dronesQuery.data?.drones ?? []} onRequestStill={requestDroneStill} />
+          <DronesPanel
+            drones={dronesQuery.data?.drones ?? []}
+            incidentId={incidentId}
+            sessionToken={incidentSessionToken}
+            canManageDrones={isCurrentOwner || isOperator}
+            onRequestStill={requestDroneStill}
+          />
           <div className="left-panel-bottom">
             <span className="privacy-lock">
               <Icon name="shield" size={14} /> Incident-only access

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Priority, priorityOf, type IncidentEvent } from '@lir/shared';
+import { Priority, priorityOf, type IncidentEvent, type TelemetryValue } from '@lir/shared';
 
 export const SCHEDULER_TICK_MS = 50;
 export const DEFAULT_DOWNLINK_MBPS = 2;
@@ -46,6 +46,14 @@ export interface VideoFramePayload {
   width?: number;
   height?: number;
   variant?: 'full' | 'thumbnail' | 'still';
+}
+
+export interface LiveTelemetryPayload {
+  droneId: string;
+  capturedAt: number;
+  receivedAt: number;
+  fields: Record<string, TelemetryValue>;
+  position?: { lat: number; lng: number; headingDeg?: number };
 }
 
 export interface SchedulableSocketLike {
@@ -475,6 +483,22 @@ export class PrioritySendScheduler {
         isVideoFrame: true,
         videoDroneId: frame.droneId,
         isStillRequest: Boolean(options?.forceStill),
+      });
+    }
+  }
+
+  enqueueLiveTelemetry(incidentId: string, payload: LiveTelemetryPayload): void {
+    const byteSize = estimateJsonBytes(payload);
+    for (const state of this.sockets.values()) {
+      if (state.incidentId !== incidentId) continue;
+      this.enqueueForSocket(state, {
+        id: `live-telemetry:${payload.droneId}:${randomUUID()}`,
+        priority: Priority.P3,
+        eventName: 'drone.telemetry.live',
+        payload,
+        byteSize,
+        enqueuedAt: this.now(),
+        coalesceKey: `telemetry-live:${payload.droneId}`,
       });
     }
   }

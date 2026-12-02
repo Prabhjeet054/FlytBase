@@ -396,6 +396,56 @@ export function getIncidentDrones(id: string, sessionToken: string) {
   );
 }
 
+export interface AvailableIncidentDrone {
+  id: string;
+  name: string;
+  model: string;
+  source: string;
+  capabilities: string[];
+  streams: Array<{
+    streamId: string;
+    kind: 'rgb' | 'thermal';
+    width: number;
+    height: number;
+    fovHDeg: number;
+    fovVDeg: number;
+  }>;
+  status: string;
+  sourceConnected: boolean;
+  linkLost: boolean;
+  lastTelemetryAt: number;
+  attached: boolean;
+}
+
+export function getAvailableIncidentDrones(id: string, sessionToken: string) {
+  return request<{ drones: AvailableIncidentDrone[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(id)}/drones/available`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function attachIncidentDrone(id: string, droneId: string, sessionToken: string) {
+  return request<{ attached: true; drone: AvailableIncidentDrone }>(
+    `/api/incidents/${encodeURIComponent(id)}/drones/${encodeURIComponent(droneId)}/attach`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export function detachIncidentDrone(id: string, droneId: string, sessionToken: string) {
+  return request<{ attached: false; droneId: string }>(
+    `/api/incidents/${encodeURIComponent(id)}/drones/${encodeURIComponent(droneId)}/detach`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({}),
+    },
+  );
+}
+
 export interface SocketSchedulerStat {
   socketId: string;
   incidentId: string;

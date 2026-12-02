@@ -57,7 +57,9 @@ export function computeDroneFreshness(
 ): DroneFreshnessSummary {
   const exists = drone !== undefined && drone !== null;
   const removed = exists && !drone.attached;
-  const sourceConnected = exists ? drone.attached : false;
+  const sourceConnected = exists
+    ? drone.attached && drone.status !== 'disconnected' && drone.status !== 'offline'
+    : false;
 
   const position = computeFreshness({
     kind: 'dronePosition',

@@ -7,6 +7,7 @@ import type {
   SocketCommandOf,
   SocketCommandReply,
   SocketCommandType,
+  TelemetryValue,
 } from '@lir/shared';
 import { io, type ManagerOptions, type SocketOptions } from 'socket.io-client';
 import { API_BASE_URL } from '../api';
@@ -458,6 +459,33 @@ export class RealtimeClient {
           },
           this.now(),
         );
+      }
+    });
+
+    socket.on('drone.telemetry.live', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
+      if (
+        typeof raw === 'object' &&
+        raw !== null &&
+        'droneId' in raw &&
+        typeof raw.droneId === 'string' &&
+        'capturedAt' in raw &&
+        typeof raw.capturedAt === 'number' &&
+        'receivedAt' in raw &&
+        typeof raw.receivedAt === 'number' &&
+        'fields' in raw &&
+        typeof raw.fields === 'object' &&
+        raw.fields !== null
+      ) {
+        this.store.getState().applyLiveTelemetry({
+          droneId: raw.droneId,
+          capturedAt: raw.capturedAt,
+          receivedAt: raw.receivedAt,
+          fields: raw.fields as Record<string, TelemetryValue>,
+          ...('position' in raw && typeof raw.position === 'object' && raw.position !== null
+            ? { position: raw.position as { lat: number; lng: number; headingDeg?: number } }
+            : {}),
+        });
       }
     });
 

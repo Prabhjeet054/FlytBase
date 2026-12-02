@@ -27,6 +27,7 @@ import {
   verifyOperatorSession,
 } from './auth/opsSession.js';
 import type { Config } from './config.js';
+import type { CsiGateway } from './csi/index.js';
 import type { EventStore } from './events/eventStore.js';
 import { recordPosition } from './positions/recordPosition.js';
 import type { PrioritySendScheduler } from './realtime/scheduler.js';
@@ -278,6 +279,7 @@ export function registerApiRoutes(
   prisma: PrismaClient,
   eventStore: EventStore,
   getScheduler?: () => PrioritySendScheduler | undefined,
+  getCsi?: () => CsiGateway | undefined,
 ): void {
   const activeDroneStreams = new Map<string, ReturnType<typeof setInterval>>();
 
@@ -1450,6 +1452,134 @@ export function registerApiRoutes(
       };
     },
   });
+
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/drones/available', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+    handler: async (request, reply) => {
+      if (!request.incidentSession) {
+        return reply.code(401).send({ message: 'Incident session required.' });
+      }
+      const csi = getCsi?.();
+      if (csi) {
+        return {
+          drones: await csi.listAvailableDrones(request.params.id),
+          serverTime: Date.now(),
+        };
+      }
+      const [dbDrones, activeAssignments] = await Promise.all([
+        prisma.drone.findMany({ orderBy: { name: 'asc' } }),
+        prisma.incidentDrone.findMany({
+          where: { incidentId: request.params.id, detachedAt: null },
+          select: { droneId: true },
+        }),
+      ]);
+      const attachedSet = new Set(activeAssignments.map((row) => row.droneId));
+      return {
+        drones: dbDrones.map((drone) => ({
+          id: drone.id,
+          name: drone.name,
+          model: drone.model,
+          source: drone.source,
+          capabilities: drone.capabilities,
+          streams: [],
+          status: drone.status,
+          sourceConnected: drone.status === 'connected',
+          linkLost: drone.status === 'disconnected',
+          lastTelemetryAt: Number(drone.lastTelemetryAt),
+          latestTelemetry: null,
+          attached: attachedSet.has(drone.id),
+        })),
+        serverTime: Date.now(),
+      };
+    },
+  });
+
+  app.post<{ Params: { id: string; droneId: string } }>(
+    '/api/incidents/:id/drones/:droneId/attach',
+    {
+      preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+      handler: async (request, reply) => {
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        const { id, droneId } = request.params;
+        if (!z.string().uuid().safeParse(droneId).success) {
+          return reply.code(400).send({ message: 'Provide a valid droneId.' });
+        }
+        const actor = { kind: 'participant' as const, id: authorization.participant.id };
+        const csi = getCsi?.();
+        if (csi) {
+          const attached = await csi.attachDroneToIncident(id, droneId, actor);
+          if (!attached) return reply.code(404).send({ message: 'Drone not found.' });
+          return { attached: true, drone: attached };
+        }
+        const existing = await prisma.drone.findUnique({ where: { id: droneId } });
+        if (!existing) return reply.code(404).send({ message: 'Drone not found.' });
+        const now = Date.now();
+        await prisma.incidentDrone.upsert({
+          where: { incidentId_droneId: { incidentId: id, droneId } },
+          create: { incidentId: id, droneId, attachedAt: BigInt(now) },
+          update: { detachedAt: null },
+        });
+        await eventStore.append(id, 'drone.registered', actor, now, {
+          id: existing.id,
+          name: existing.name,
+          model: existing.model,
+          source: existing.source,
+          capabilities: existing.capabilities,
+          status: existing.status,
+          lastTelemetryAt: Number(existing.lastTelemetryAt),
+        });
+        return {
+          attached: true,
+          drone: {
+            id: existing.id,
+            name: existing.name,
+            model: existing.model,
+            source: existing.source,
+            capabilities: existing.capabilities,
+            status: existing.status,
+            lastTelemetryAt: Number(existing.lastTelemetryAt),
+            attached: true,
+          },
+        };
+      },
+    },
+  );
+
+  app.post<{ Params: { id: string; droneId: string } }>(
+    '/api/incidents/:id/drones/:droneId/detach',
+    {
+      preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+      handler: async (request, reply) => {
+        const authorization = request.incidentSession;
+        if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+        const { id, droneId } = request.params;
+        if (!z.string().uuid().safeParse(droneId).success) {
+          return reply.code(400).send({ message: 'Provide a valid droneId.' });
+        }
+        const actor = { kind: 'participant' as const, id: authorization.participant.id };
+        const csi = getCsi?.();
+        if (csi) {
+          const removed = await csi.detachDroneFromIncident(id, droneId, actor);
+          if (!removed) return reply.code(404).send({ message: 'Drone is not attached.' });
+          return { attached: false, droneId };
+        }
+        const assignment = await prisma.incidentDrone.findUnique({
+          where: { incidentId_droneId: { incidentId: id, droneId } },
+        });
+        if (!assignment || assignment.detachedAt !== null) {
+          return reply.code(404).send({ message: 'Drone is not attached.' });
+        }
+        const now = Date.now();
+        await prisma.incidentDrone.update({
+          where: { incidentId_droneId: { incidentId: id, droneId } },
+          data: { detachedAt: BigInt(now) },
+        });
+        await eventStore.append(id, 'drone.removed', actor, now, { droneId });
+        return { attached: false, droneId };
+      },
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/incidents/:id/events', {
     preHandler: requireIncidentSession('id', prisma),

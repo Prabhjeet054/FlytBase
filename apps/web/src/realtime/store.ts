@@ -5,6 +5,7 @@ import {
   type IncidentEvent,
   type IncidentState,
   type SocketCommandType,
+  type TelemetryValue,
 } from '@lir/shared';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
@@ -79,6 +80,13 @@ export interface RealtimeStoreState {
   ) => { gap: GapRange | null };
   applyEventsBatch: (events: IncidentEvent[]) => { gap: GapRange | null };
   applyPresenceDeltas: (deltas: PresenceDeltaItem[]) => void;
+  applyLiveTelemetry: (payload: {
+    droneId: string;
+    capturedAt: number;
+    receivedAt: number;
+    fields: Record<string, TelemetryValue>;
+    position?: { lat: number; lng: number; headingDeg?: number };
+  }) => void;
   pausedVideoByDrone: Record<string, { message: string; canRequestStill: boolean }>;
   videoFramesByDrone: Record<string, ReceivedVideoFrameState>;
   setVideoPaused: (
@@ -297,6 +305,55 @@ export function createRealtimeStore() {
         };
       });
     },
+
+    applyLiveTelemetry: (payload) =>
+      set((state) => {
+        const existingDrone = state.incidentState.drones[payload.droneId];
+        if (!existingDrone) return state;
+
+        const nextTelemetry = { ...existingDrone.telemetry };
+        for (const [key, fieldValue] of Object.entries(payload.fields)) {
+          const prevField = nextTelemetry[key];
+          if (!prevField || payload.capturedAt >= prevField.capturedAt) {
+            nextTelemetry[key] = {
+              ...fieldValue,
+              capturedAt: payload.capturedAt,
+              receivedAt: payload.receivedAt,
+            };
+          }
+        }
+
+        const nextPosition =
+          payload.position &&
+          (!existingDrone.position || payload.capturedAt >= existingDrone.position.capturedAt)
+            ? {
+                lat: payload.position.lat,
+                lng: payload.position.lng,
+                ...(payload.position.headingDeg !== undefined
+                  ? { headingDeg: payload.position.headingDeg }
+                  : {}),
+                capturedAt: payload.capturedAt,
+                receivedAt: payload.receivedAt,
+              }
+            : existingDrone.position;
+
+        return {
+          incidentState: {
+            ...state.incidentState,
+            drones: {
+              ...state.incidentState.drones,
+              [payload.droneId]: {
+                ...existingDrone,
+                status: 'connected',
+                lastTelemetryAt: Math.max(existingDrone.lastTelemetryAt, payload.capturedAt),
+                telemetry: nextTelemetry,
+                position: nextPosition,
+              },
+            },
+          },
+          lastEventAt: Date.now(),
+        };
+      }),
 
     setOutbox: (commands) =>
       set((state) => {

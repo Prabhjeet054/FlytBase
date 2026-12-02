@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, render, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@testing-library/jest-dom/vitest';
 import type { IncidentEvent, IncidentState } from '@lir/shared';
 import { buildState } from '@lir/shared';
@@ -92,21 +93,24 @@ describe('DronesPanel per-field telemetry freshness', () => {
     const now = Date.now();
     realtimeStore.getState().applySnapshot(buildDroneState(500, 8_000, now), 3);
 
+    const queryClient = new QueryClient();
     const { container } = render(
-      <DronesPanel
-        drones={[
-          {
-            id: droneId,
-            name: 'Falcon 1',
-            model: 'Matrice 350',
-            source: 'sim',
-            capabilities: ['thermal'],
-            status: 'active',
-            lastTelemetryAt: now - 500,
-            attachedAt: now - 20_000,
-          },
-        ]}
-      />,
+      <QueryClientProvider client={queryClient}>
+        <DronesPanel
+          drones={[
+            {
+              id: droneId,
+              name: 'Falcon 1',
+              model: 'Matrice 350',
+              source: 'sim',
+              capabilities: ['thermal'],
+              status: 'active',
+              lastTelemetryAt: now - 500,
+              attachedAt: now - 20_000,
+            },
+          ]}
+        />
+      </QueryClientProvider>,
     );
 
     const positionRow = container.querySelector('[data-metric="position"]') as HTMLElement;
@@ -143,5 +147,78 @@ describe('DronesPanel per-field telemetry freshness', () => {
 
     expect(within(positionRow).getByLabelText(/^Data freshness: Live/)).toHaveTextContent('Live');
     expect(batteryBadge).toHaveTextContent('12s old');
+  });
+
+  it('displays unknown telemetry fields as-is and switches badges to Disconnected on link_lost', () => {
+    const now = Date.now();
+    realtimeStore.getState().applySnapshot(buildDroneState(200, 200, now), 3);
+
+    act(() => {
+      realtimeStore.getState().applyEvent({
+        seq: 4,
+        incidentId,
+        type: 'drone.telemetry.sampled',
+        actor: { kind: 'system', id: 'csi' },
+        occurredAt: now + 100,
+        recordedAt: now + 100,
+        prevHash: 'h3',
+        hash: 'h4',
+        payload: {
+          droneId,
+          capturedAt: now + 100,
+          receivedAt: now + 100,
+          fields: {
+            lidarRangeM: { value: 42.5, unit: 'm' },
+            payloadTempC: { value: 78, unit: 'C', label: 'Payload Temp', severity: 'warn' },
+          },
+        },
+      });
+    });
+
+    const queryClient = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <DronesPanel
+          drones={[
+            {
+              id: droneId,
+              name: 'Falcon 1',
+              model: 'Matrice 350',
+              source: 'csi:sim-1',
+              capabilities: ['video.rgb'],
+              status: 'connected',
+              lastTelemetryAt: now + 100,
+              attachedAt: now - 20_000,
+            },
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const lidarRow = container.querySelector('[data-telemetry-field="lidarRangeM"]') as HTMLElement;
+    const tempRow = container.querySelector('[data-telemetry-field="payloadTempC"]') as HTMLElement;
+    expect(lidarRow).toHaveTextContent('lidarRangeM');
+    expect(lidarRow).toHaveTextContent('42.5 m');
+    expect(tempRow).toHaveTextContent('Payload Temp');
+    expect(tempRow).toHaveTextContent('78 C');
+    expect(within(lidarRow).getByLabelText(/^Data freshness: Live/)).toHaveTextContent('Live');
+
+    act(() => {
+      realtimeStore.getState().applyEvent({
+        seq: 5,
+        incidentId,
+        type: 'drone.event',
+        actor: { kind: 'system', id: 'csi' },
+        occurredAt: now + 5_200,
+        recordedAt: now + 5_200,
+        prevHash: 'h4',
+        hash: 'h5',
+        payload: { droneId, name: 'link_lost', detail: 'No telemetry received for 5 s' },
+      });
+    });
+
+    expect(within(lidarRow).getByLabelText(/^Data freshness: Disconnected/)).toHaveTextContent(
+      'Disconnected',
+    );
   });
 });

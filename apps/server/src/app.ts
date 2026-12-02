@@ -7,6 +7,7 @@ import type { IncidentEvent } from '@lir/shared';
 import { registerApiRoutes } from './apiRoutes.js';
 import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
+import { CsiGateway } from './csi/index.js';
 import type { EventStore } from './events/eventStore.js';
 import { handleSocketCommand } from './realtime/commands.js';
 import { PresenceDeltaBroadcaster, parseHeartbeatPayload } from './realtime/presence.js';
@@ -17,6 +18,13 @@ export type AppOptions = {
   config: Config;
   prisma: PrismaClient;
   eventStore: EventStore;
+  csiOptions?: {
+    now?: () => number;
+    telemetryLogIntervalMs?: number;
+    linkLossTimeoutMs?: number;
+    linkCheckIntervalMs?: number;
+    autoStartWatchdog?: boolean;
+  };
 };
 
 declare module 'fastify' {
@@ -30,6 +38,7 @@ export type BuiltApp = {
   io: Server;
   projections: IncidentProjectionManager;
   scheduler: PrioritySendScheduler;
+  csi: CsiGateway;
 };
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
@@ -86,7 +95,22 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   });
 
   const scheduler = new PrioritySendScheduler();
-  registerApiRoutes(app, config, prisma, eventStore, () => scheduler);
+  const csi = new CsiGateway({
+    simApiKey: config.SIM_API_KEY,
+    prisma,
+    eventStore,
+    getScheduler: () => scheduler,
+    logger: app.log,
+    ...(options.csiOptions ?? {}),
+  });
+  registerApiRoutes(
+    app,
+    config,
+    prisma,
+    eventStore,
+    () => scheduler,
+    () => csi,
+  );
 
   app.get('/health', async (_request, reply) => {
     try {
@@ -102,6 +126,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   const io = new Server(app.server, {
     cors: { origin: config.PUBLIC_BASE_URL },
   });
+  csi.attach(app.server);
   const presenceBroadcaster = new PresenceDeltaBroadcaster(io);
 
   io.use(async (socket, next) => {
@@ -366,6 +391,9 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       }
     }
     scheduler.enqueueIncidentEvent(event);
+    if (event.type === 'drone_request.created') {
+      csi.notifyDroneRequest(event);
+    }
     if (event.type === 'incident.ended') {
       endedIncidents.add(event.incidentId);
       const room = `incident:${event.incidentId}`;
@@ -398,10 +426,11 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     presenceBroadcaster.close();
     eventStore.emitter.off('appended', publishIncidentEvent);
     await projections.flushSnapshots();
+    await csi.close();
     await io.close();
   });
 
-  return { app, io, projections, scheduler };
+  return { app, io, projections, scheduler, csi };
 }
 
 function socketSessionToken(

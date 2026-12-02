@@ -1,5 +1,12 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DroneState, DroneTelemetryField } from '@lir/shared';
-import type { IncidentDrone } from '../api';
+import {
+  attachIncidentDrone,
+  detachIncidentDrone,
+  getAvailableIncidentDrones,
+  type IncidentDrone,
+} from '../api';
 import { useFreshness } from '../hooks/useFreshness';
 import { useRealtimeStore } from '../realtime';
 import { FreshnessBadge } from './FreshnessBadge';
@@ -26,21 +33,26 @@ function TelemetryFieldRow({
   fieldKey,
   field,
   attached,
+  sourceConnected,
 }: {
   fieldKey: string;
   field: DroneTelemetryField;
   attached: boolean;
+  sourceConnected: boolean;
 }) {
   const freshness = useFreshness('droneTelemetry', {
     capturedAt: field.capturedAt,
     receivedAt: field.receivedAt,
-    sourceConnected: attached,
+    sourceConnected,
     exists: true,
     removed: !attached,
   });
 
   return (
-    <div className="drone-metric-row" data-telemetry-field={fieldKey}>
+    <div
+      className={`drone-metric-row ${field.severity ? `drone-metric-severity-${field.severity}` : ''}`.trim()}
+      data-telemetry-field={fieldKey}
+    >
       <span className="drone-metric-name">{field.label ?? fieldKey}</span>
       <span className="drone-metric-value">{formatTelemetryValue(field)}</span>
       <FreshnessBadge
@@ -56,12 +68,19 @@ function TelemetryFieldRow({
 function DroneCard({
   drone,
   onRequestStill,
+  onDetach,
+  busy = false,
 }: {
   drone: MergedDroneView;
   onRequestStill?: (droneId: string) => void;
+  onDetach?: (droneId: string) => void;
+  busy?: boolean;
 }) {
   const rt = drone.realtime;
   const attached = rt ? rt.attached : drone.attached;
+  const effectiveStatus = rt?.status ?? drone.status;
+  const sourceConnected =
+    attached && effectiveStatus !== 'disconnected' && effectiveStatus !== 'offline';
   const pausedState = useRealtimeStore((state) => state.pausedVideoByDrone[drone.id]);
   const videoFrame = useRealtimeStore((state) => state.videoFramesByDrone[drone.id]);
   // Re-evaluates every 1s via useFreshness hooks below so stale frame timestamps age out
@@ -77,7 +96,7 @@ function DroneCard({
       ? {
           capturedAt: rt.position.capturedAt,
           receivedAt: rt.position.receivedAt,
-          sourceConnected: attached,
+          sourceConnected,
           exists: true,
           removed: !attached,
         }
@@ -91,7 +110,7 @@ function DroneCard({
     ? {
         capturedAt: videoFrame.capturedAt,
         receivedAt: videoFrame.receivedAt,
-        sourceConnected: attached && rt?.streamState !== 'disconnected',
+        sourceConnected: sourceConnected && rt?.streamState !== 'disconnected',
         exists: true,
         removed: !attached,
       }
@@ -99,7 +118,7 @@ function DroneCard({
       ? {
           capturedAt: rt.streamStateUpdatedAt,
           receivedAt: rt.streamStateUpdatedAt,
-          sourceConnected: attached && rt.streamState !== 'disconnected',
+          sourceConnected: sourceConnected && rt.streamState !== 'disconnected',
           exists: true,
           removed: !attached,
         }
@@ -113,7 +132,7 @@ function DroneCard({
     ? {
         capturedAt: rt.position.capturedAt,
         receivedAt: rt.position.receivedAt,
-        sourceConnected: attached,
+        sourceConnected,
         exists: true,
         removed: !attached,
       }
@@ -121,7 +140,7 @@ function DroneCard({
       ? {
           capturedAt: drone.lastTelemetryAt,
           receivedAt: drone.lastTelemetryAt,
-          sourceConnected: attached,
+          sourceConnected,
           exists: true,
           removed: !attached,
         }
@@ -139,7 +158,7 @@ function DroneCard({
         <span className="drone-copy">
           <strong>{drone.name}</strong>
           <small>
-            {drone.model} · {drone.status}
+            {drone.model} · {effectiveStatus}
           </small>
         </span>
         <FreshnessBadge
@@ -149,6 +168,16 @@ function DroneCard({
           compact
           title={summaryFreshness.label}
         />
+        {onDetach && (
+          <button
+            type="button"
+            className="text-button drone-detach-button"
+            disabled={busy}
+            onClick={() => onDetach(drone.id)}
+          >
+            Detach
+          </button>
+        )}
       </div>
 
       {(rt?.position || telemetryEntries.length > 0 || videoFreshness.state !== 'unavailable') && (
@@ -187,6 +216,7 @@ function DroneCard({
               fieldKey={fieldKey}
               field={field}
               attached={attached}
+              sourceConnected={sourceConnected}
             />
           ))}
         </div>
@@ -232,23 +262,42 @@ function DroneCard({
 
 export function DronesPanel({
   drones,
+  incidentId,
+  sessionToken,
+  canManageDrones = false,
   onRequestStill,
 }: {
   drones: IncidentDrone[];
+  incidentId?: string;
+  sessionToken?: string | null;
+  canManageDrones?: boolean;
   onRequestStill?: (droneId: string) => void;
 }) {
+  const [manageOpen, setManageOpen] = useState(false);
+  const [busyDroneId, setBusyDroneId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
   const merged = new Map<string, MergedDroneView>();
 
+  const availableQuery = useQuery({
+    queryKey: ['incident-drones-available', incidentId],
+    queryFn: () => getAvailableIncidentDrones(incidentId!, sessionToken!),
+    enabled: Boolean(canManageDrones && manageOpen && incidentId && sessionToken),
+    refetchInterval: manageOpen ? 2_000 : false,
+    retry: false,
+  });
+
   for (const drone of drones) {
+    const rt = realtimeDrones[drone.id];
+    if (rt && !rt.attached) continue;
     merged.set(drone.id, {
       id: drone.id,
-      name: drone.name,
-      model: drone.model,
-      status: drone.status,
+      name: rt?.name ?? drone.name,
+      model: rt?.model ?? drone.model,
+      status: rt?.status ?? drone.status,
       attached: true,
       lastTelemetryAt: drone.lastTelemetryAt,
-      realtime: realtimeDrones[drone.id],
+      realtime: rt,
     });
   }
 
@@ -267,6 +316,38 @@ export function DronesPanel({
 
   const droneList = Array.from(merged.values());
 
+  async function handleAttach(droneId: string) {
+    if (!incidentId || !sessionToken) return;
+    setBusyDroneId(droneId);
+    try {
+      await attachIncidentDrone(incidentId, droneId, sessionToken);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['incident-drones', incidentId] }),
+        queryClient.invalidateQueries({ queryKey: ['incident-drones-available', incidentId] }),
+      ]);
+    } finally {
+      setBusyDroneId(null);
+    }
+  }
+
+  async function handleDetach(droneId: string) {
+    if (!incidentId || !sessionToken) return;
+    setBusyDroneId(droneId);
+    try {
+      await detachIncidentDrone(incidentId, droneId, sessionToken);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['incident-drones', incidentId] }),
+        queryClient.invalidateQueries({ queryKey: ['incident-drones-available', incidentId] }),
+      ]);
+    } finally {
+      setBusyDroneId(null);
+    }
+  }
+
+  const unattachedAvailable = (availableQuery.data?.drones ?? []).filter(
+    (candidate) => !candidate.attached && !merged.has(candidate.id),
+  );
+
   return (
     <section className="panel-section drones-panel">
       <div className="panel-section-heading">
@@ -274,16 +355,72 @@ export function DronesPanel({
           <h2>Aircraft</h2>
           <span className="panel-subtitle">{droneList.length} attached to this incident</span>
         </div>
-        <span className="aircraft-count">
-          <Icon name="drone" size={14} /> {String(droneList.length).padStart(2, '0')}
-        </span>
+        <div className="drone-heading-actions">
+          {canManageDrones && incidentId && sessionToken && (
+            <button
+              type="button"
+              className="text-button"
+              aria-expanded={manageOpen}
+              onClick={() => setManageOpen((open) => !open)}
+            >
+              {manageOpen ? 'Done' : 'Attach drones'}
+            </button>
+          )}
+          <span className="aircraft-count">
+            <Icon name="drone" size={14} /> {String(droneList.length).padStart(2, '0')}
+          </span>
+        </div>
       </div>
+
+      {canManageDrones && manageOpen && (
+        <div className="drone-inventory" aria-label="Available simulator drones">
+          {availableQuery.isPending ? (
+            <p className="panel-empty-state">Checking simulator inventory…</p>
+          ) : unattachedAvailable.length === 0 ? (
+            <p className="panel-empty-state">No unattached simulator drones available.</p>
+          ) : (
+            unattachedAvailable.map((candidate) => (
+              <div
+                className="drone-inventory-row"
+                key={candidate.id}
+                data-available-drone-id={candidate.id}
+              >
+                <span>
+                  <strong>{candidate.name}</strong>
+                  <small>
+                    {candidate.model} · {candidate.sourceConnected ? 'online' : candidate.status}
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={busyDroneId === candidate.id}
+                  onClick={() => void handleAttach(candidate.id)}
+                >
+                  {busyDroneId === candidate.id ? 'Attaching…' : 'Attach'}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       <div className="drone-list">
         {droneList.length === 0 ? (
           <p className="panel-empty-state">No drones attached to this incident.</p>
         ) : (
           droneList.map((drone) => (
-            <DroneCard key={drone.id} drone={drone} onRequestStill={onRequestStill} />
+            <DroneCard
+              key={drone.id}
+              drone={drone}
+              onRequestStill={onRequestStill}
+              onDetach={
+                canManageDrones && incidentId && sessionToken
+                  ? (droneId) => void handleDetach(droneId)
+                  : undefined
+              }
+              busy={busyDroneId === drone.id}
+            />
           ))
         )}
       </div>
