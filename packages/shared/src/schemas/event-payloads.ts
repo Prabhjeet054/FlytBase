@@ -3,7 +3,7 @@ import { alertSchema } from './alert.js';
 import { annotationSchema } from './annotation.js';
 import { droneSchema } from './drone.js';
 import { droneRequestSchema } from './drone-request.js';
-import { incidentSchema, incidentTypeSchema } from './incident.js';
+import { incidentSchema, incidentTypeSchema, manualWindSchema } from './incident.js';
 import { mediaRefSchema } from './media.js';
 import { messageSchema } from './message.js';
 import { participantRoleSchema, participantSchema } from './participant.js';
@@ -25,6 +25,7 @@ export const incidentUpdatedPayloadSchema = z
     type: incidentTypeSchema.optional(),
     location: latLngSchema.optional(),
     siteId: z.string().min(1).nullable().optional(),
+    wind: manualWindSchema.optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'incident.updated changes at least one field',

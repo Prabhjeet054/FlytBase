@@ -26,7 +26,7 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   previousBoundaries: ['previous-zone-line', 'previous-zone-labels'],
   drones: [],
   cameras: ['camera-fill', 'camera-line'],
-  zones: ['zone-fill', 'zone-line', 'zone-labels'],
+  zones: ['zone-fill', 'zone-line', 'zone-labels', 'plume-fill', 'wind-arrow', 'wind-label'],
   pins: ['pin-circles', 'pin-glyphs', 'pin-labels'],
   media: ['media-circles'],
   trails: ['trail-lines'],
@@ -67,6 +67,8 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     'trails',
     'previous-zones',
     'previous-zone-labels',
+    'plume',
+    'wind',
     'zones',
     'zone-labels',
     'pins',
@@ -119,6 +121,12 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     type: 'line',
     source: 'site-roads',
     paint: { 'line-color': '#cbd5e1', 'line-width': 4 },
+  });
+  map.addLayer({
+    id: 'plume-fill',
+    type: 'fill',
+    source: 'plume',
+    paint: { 'fill-color': '#94a3b8', 'fill-opacity': 0.22, 'fill-outline-color': '#64748b' },
   });
   map.addLayer({
     id: 'previous-zone-line',
@@ -416,11 +424,43 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     paint: halo,
   });
   map.addLayer({
+    id: 'wind-arrow',
+    type: 'symbol',
+    source: 'wind',
+    layout: {
+      'icon-image': 'arrow-head',
+      'icon-size': 1.1,
+      'icon-rotate': ['get', 'downwindDeg'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+    },
+  });
+  map.addLayer({
+    id: 'wind-label',
+    type: 'symbol',
+    source: 'wind',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': font,
+      'text-size': 12,
+      'text-offset': [0, 2.2],
+      'text-allow-overlap': true,
+    },
+    paint: halo,
+  });
+  map.addLayer({
     id: 'pin-circles',
     type: 'circle',
     source: 'pins',
     paint: {
-      'circle-radius': ['case', ['has', 'category'], 11, 6],
+      'circle-radius': [
+        'case',
+        ['==', ['get', 'category'], 'staging'],
+        17,
+        ['has', 'category'],
+        11,
+        6,
+      ],
       'circle-color': ['coalesce', ['get', 'color'], '#f59e0b'],
       'circle-stroke-width': 2,
       'circle-stroke-color': '#0b1220',
@@ -434,7 +474,7 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     layout: {
       'text-field': ['coalesce', ['get', 'glyph'], ''],
       'text-font': font,
-      'text-size': 12,
+      'text-size': ['case', ['==', ['get', 'category'], 'staging'], 22, 12],
       'text-allow-overlap': true,
     },
     paint: { 'text-color': '#0b1220' },

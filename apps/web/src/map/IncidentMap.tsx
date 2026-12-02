@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  areaIncluding,
   canEditAnnotation,
+  currentWind,
   dronesSeeingPoint,
+  hotspotsOutsideArea,
   isVersionedCategory,
   zoneVersions,
   type AnnotationState,
@@ -36,6 +39,7 @@ import { AnnotationComposer, type AnnotationDraft } from '../annotations/Annotat
 import { annotationPoint, siteFeatureRing } from '../annotations/annotationModel';
 import { TOOL_FOR_KIND, type DrawResult, type DrawTool } from '../annotations/drawTypes';
 import { zoneReceiptRows } from '../annotations/ZoneChangeBanner';
+import { HotspotSuggestionCard, WindControl } from '../annotations/IncidentAreaTools';
 import { AnnotationDrawer } from '../annotations/terraDraw';
 import { Icon } from '../components/Icon';
 import { PersonCard } from './PersonCard';
@@ -48,7 +52,14 @@ import {
 
 const PERSON_LAYERS = ['people-circles', 'people-codes', 'people-labels', 'people-heading'];
 const CLUSTER_LAYERS = ['people-cluster-circles', 'people-cluster-labels'];
-const ANNOTATION_LAYERS = ['pin-circles', 'pin-glyphs', 'zone-line', 'zone-fill'];
+const ANNOTATION_LAYERS = [
+  'pin-circles',
+  'pin-glyphs',
+  'zone-line',
+  'zone-fill',
+  'incident-area-line',
+  'incident-area-fill',
+];
 const SITE_LAYERS = ['site-fill', 'site-line'];
 
 export type AnnotationSubmitResult = { ok: true } | { ok: false; message: string };
@@ -79,7 +90,11 @@ export interface IncidentMapProps {
   participantNames?: Record<string, string>;
   onSubmitAnnotation?: (draft: AnnotationDraft) => Promise<AnnotationSubmitResult>;
   onDiscussAnnotation?: (input: { callsign?: string; label: string }) => void;
+  onSetWind?: (wind: { speedMps: number; fromDeg: number }) => Promise<string | null>;
 }
+
+/** Hotspots seen in the last 10 minutes can prompt an incident area update. */
+const HOTSPOT_WINDOW_MS = 10 * 60_000;
 
 export default function IncidentMap(props: IncidentMapProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -126,6 +141,8 @@ export default function IncidentMap(props: IncidentMapProps) {
   const [annotationBusy, setAnnotationBusy] = useState(false);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [editingBase, setEditingBase] = useState<AnnotationState | null>(null);
+  const [dismissedHotspots, setDismissedHotspots] = useState<ReadonlySet<string>>(() => new Set());
+  const [hotspotBusy, setHotspotBusy] = useState(false);
   const siteQuery = useQuery({
     queryKey: ['site', props.siteId, props.incidentId],
     queryFn: () => getSite(props.siteId ?? '', props.incidentId, props.sessionToken),
@@ -232,6 +249,47 @@ export default function IncidentMap(props: IncidentMapProps) {
     : null;
   const viewerRole = props.viewerRole ?? 'field';
   const isCommand = viewerRole === 'owner' || viewerRole === 'commander';
+  const incidentArea = Object.values(incident.annotations).find(
+    (annotation) => annotation.category === 'incident_area' && annotation.status === 'active',
+  );
+  const areaRing =
+    incidentArea?.geometry.type === 'Polygon' ? (incidentArea.geometry.coordinates[0] ?? null) : null;
+  const wind = currentWind({ drones: incident.drones, manual: incident.incident?.wind });
+  const roads = features.flatMap((feature) =>
+    feature.geometry.type === 'LineString' && typeof feature.properties.label === 'string'
+      ? [
+          {
+            label: feature.properties.label,
+            coordinates: feature.geometry.coordinates as number[][],
+          },
+        ]
+      : [],
+  );
+  const hotspot = isCommand
+    ? hotspotsOutsideArea(incident.drones, incidentArea, serverNow() - HOTSPOT_WINDOW_MS).find(
+        (item) => !dismissedHotspots.has(`${item.droneId}:${item.seq}`),
+      )
+    : undefined;
+
+  async function acceptHotspot() {
+    if (!hotspot || !incidentArea || !areaRing || !props.onSubmitAnnotation) return;
+    setHotspotBusy(true);
+    try {
+      const result = await props.onSubmitAnnotation({
+        kind: 'polygon',
+        category: 'incident_area',
+        label: incidentArea.label,
+        geometry: { type: 'Polygon', coordinates: [areaIncluding(areaRing, hotspot)] },
+        severity: (incidentArea.severity ?? 'caution') as 'info' | 'caution' | 'critical',
+        supersedesId: incidentArea.id,
+      });
+      if (result.ok) {
+        setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]));
+      }
+    } finally {
+      setHotspotBusy(false);
+    }
+  }
   const canChangeSelected = Boolean(
     selectedAnnotation &&
       selectedAnnotation.status === 'active' &&
@@ -496,10 +554,36 @@ export default function IncidentMap(props: IncidentMapProps) {
           <Icon name="mapPin" size={16} /> Draw
         </button>
       )}
+      {hotspot && !composerOpen && (
+        <HotspotSuggestionCard
+          suggestion={{
+            key: `${hotspot.droneId}:${hotspot.seq}`,
+            droneName: hotspot.droneName,
+            lat: hotspot.lat,
+            lng: hotspot.lng,
+            at: hotspot.at,
+          }}
+          busy={hotspotBusy}
+          onAccept={() => void acceptHotspot()}
+          onEdit={() => {
+            if (!incidentArea) return;
+            setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]));
+            setEditingBase(incidentArea);
+            setComposerOpen(true);
+            pickTool('polygon');
+            mapRef.current?.flyTo(hotspot.lng, hotspot.lat, 17);
+          }}
+          onDismiss={() =>
+            setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]))
+          }
+        />
+      )}
+      {isCommand && props.onSetWind && !composerOpen && <WindControl onSet={props.onSetWind} />}
       {composerOpen && (
         <AnnotationComposer
           role={viewerRole}
           base={editingBase}
+          staging={{ areaRing, wind, roads }}
           teams={props.teams ?? []}
           drawing={drawTool}
           drawn={drawn}
@@ -518,6 +602,7 @@ export default function IncidentMap(props: IncidentMapProps) {
           viewer={props.viewerPosition ?? null}
           canEdit={canChangeSelected}
           versionCount={zoneVersions(incident.annotations, selectedAnnotation.id).length}
+          versions={zoneVersions(incident.annotations, selectedAnnotation.id)}
           onEdit={() => {
             setEditingBase(selectedAnnotation);
             setSelectedAnnotationId(null);

@@ -5,6 +5,7 @@ import { useFreshness } from '../hooks/useFreshness';
 import { serverNow, useRealtimeStore } from '../realtime';
 import { droneOrdinalName, watchingAreaLabel } from './droneMapModel';
 import { FreshnessLegend } from './FreshnessLegend';
+import { StagingShortcut } from '../annotations/StagingShortcut';
 
 function formatElapsed(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
@@ -68,6 +69,7 @@ export function IncidentStatusBar({
         </span>
       )}
       <WatchingChip selfParticipantId={selfParticipantId} />
+      <StagingShortcut selfParticipantId={selfParticipantId} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { annotationSubmitCommandPayloadSchema } from '@lir/shared';
+import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { requireIncidentSession } from '../auth/incidentSession.js';
 import { EventRejected } from '../events/errors.js';
@@ -67,6 +68,41 @@ export function registerAnnotationRoutes(
         }
         throw error;
       }
+    },
+  });
+
+  const windBodySchema = z.object({
+    speedMps: z.number().min(0).max(80),
+    fromDeg: z.number().min(0).lt(360),
+  });
+
+  // Manual wind (FR-2.4) when no drone reports it. Command only.
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/wind', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const participant = authorization.participant;
+      if (participant.role !== 'owner' && participant.role !== 'commander') {
+        return reply.code(403).send({ message: 'Only owners and commanders may set the wind.' });
+      }
+      const parsed = windBodySchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ message: 'Give a wind speed and direction.' });
+      const now = Date.now();
+      const wind = { ...parsed.data, setAt: now, setBy: participant.id };
+      try {
+        await eventStore.append(
+          request.params.id,
+          'incident.updated',
+          { kind: 'participant', id: participant.id },
+          now,
+          { wind },
+        );
+      } catch (error) {
+        if (error instanceof EventRejected) return reply.code(409).send({ message: error.message });
+        throw error;
+      }
+      return { wind };
     },
   });
 

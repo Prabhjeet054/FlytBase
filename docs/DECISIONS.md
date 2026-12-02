@@ -26,7 +26,7 @@ Technical decisions worth remembering.
 ### 2026-12-03 — Who may draw which annotation
 
 - **Date:** 2026-12-03
-- **Decision:** Anyone on the incident may create pins, notes, hazards, people, structures, access routes and staging points, and may change or remove the ones they created. No-go zones, the incident area and search sectors direct where people go, so only the `owner` and `commander` roles may create, update or remove them. One rule in `@lir/shared` (`canCreateCategory`, `canEditAnnotation`) is applied by the socket command and by `POST/DELETE /api/incidents/:id/annotations`, which answers 403 when it refuses. The server also rejects areas with fewer than 3 points or that cross themselves, and assigns per-category callsigns (`H-3`, `Z-2`, `S-4`) that survive new versions.
+- **Decision:** Anyone on the incident may create pins, notes, hazards, people, structures, access routes and staging points, and may change or remove the ones they created. No-go zones and search sectors direct where people go, so only the `owner` and `commander` roles may create, update or remove them. The incident area is also open to the `operator`, who watches the fire spread from the drone and keeps the area current (FR-2.4); hotspot suggestions to grow it are still shown to command. One rule in `@lir/shared` (`canCreateCategory`, `canEditAnnotation`) is applied by the socket command and by `POST/DELETE /api/incidents/:id/annotations`, which answers 403 when it refuses. The server also rejects areas with fewer than 3 points or that cross themselves, and assigns per-category callsigns (`H-3`, `Z-2`, `S-4`) that survive new versions.
 - **Alternatives:** Letting everyone draw everything and relying on review. A per-incident permissions table. Checking only in the client.
 - **Reason:** A wrong no-go zone sends people into danger or keeps them from someone who needs help, so it must come from command. Hazards are the opposite: the person who sees the gas leak must be able to mark it at once. Checking on the server keeps an old or modified client from bypassing the rule.
 
@@ -36,6 +36,13 @@ Technical decisions worth remembering.
 - **Decision:** No-go zones, the incident area, search sectors and staging are never edited in place. A change appends `annotation.updated` with a new id, `version + 1` and `supersedesId`, and the reducer marks the old version `superseded`; both stay in the log, so `buildState(events, upToRecordedAt)` shows the boundary that applied at any moment. Creating or changing a no-go zone is a P0 event. Each participant confirms it with a `receipt.updated` whose `messageId` is the zone version's id and `subject` is `zone`, the same receipt that confirms urgent messages, so one receipt view serves both. A no-go line stores `forbiddenSide` (`left`/`right` of its drawn direction) and forbids that half-plane within 500 m.
 - **Alternatives:** Mutating the geometry and keeping an audit table. A separate acknowledgement event type. Drawing a polygon for "nobody past this line".
 - **Reason:** People act on the boundary they last saw; if it changes under them without a record, nobody can show who knew what and when. Reusing receipts keeps delivery proof in one place. A line with a side is what commanders actually say on the radio, and the 500 m reach stops the rule from applying across the whole map.
+
+### 2026-12-03 — Wind comes from the drone, or from command by hand
+
+- **Date:** 2026-12-03
+- **Decision:** The map's wind arrow and the staging helper use the freshest wind reading: any attached drone whose open telemetry has fields named like `wind_mps` and `wind_dir_deg` (direction the wind blows from), or a manual entry that command sets with `POST /api/incidents/:id/wind`, stored on the incident through `incident.updated`. The label always says where the reading came from and how old it is. The smoke plume is estimated as a 30° cone, 800 m long, downwind of the incident area's centre; a staging point counts as upwind when the angle between "incident → point" and the wind's from-direction is under 90°.
+- **Alternatives:** A weather service. Requiring a drone with a wind sensor. A plume model.
+- **Reason:** Many incidents have neither a weather feed nor a drone that reports wind, and a commander can read a windsock. A simple cone is easy to explain and errs on the side of keeping staging out of the smoke; it is drawn translucent and labelled as an estimate.
 
 ## Template
 

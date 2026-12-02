@@ -96,8 +96,8 @@ describe('annotation permissions', () => {
     expect(canCreateCategory('owner', 'search_sector')).toBe(true);
   });
 
-  it('keeps the incident area to command too', () => {
-    expect(canCreateCategory('operator', 'incident_area')).toBe(false);
+  it('lets command and the drone operator update the incident area', () => {
+    expect(canCreateCategory('operator', 'incident_area')).toBe(true);
     expect(canCreateCategory('field', 'incident_area')).toBe(false);
     expect(canCreateCategory('commander', 'incident_area')).toBe(true);
   });

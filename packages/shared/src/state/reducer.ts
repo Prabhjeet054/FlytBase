@@ -146,6 +146,7 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
       if (payload.title !== undefined) draft.incident.title = payload.title;
       if (payload.type !== undefined) draft.incident.type = payload.type;
       if (payload.location !== undefined) draft.incident.location = { ...payload.location };
+      if (payload.wind !== undefined) draft.incident.wind = { ...payload.wind };
       if (payload.siteId !== undefined) {
         if (payload.siteId === null) {
           delete draft.incident.siteId;

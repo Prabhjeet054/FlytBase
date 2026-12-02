@@ -2,14 +2,19 @@ import { annotationFeatures } from '../annotations/annotationModel';
 import {
   computeFreshness,
   formatAgeWords,
+  destination,
+  downwindDeg,
   isVersionedCategory,
+  plumeCone,
   replacedAt,
+  ringCentre,
+  type WindReading,
   type AnnotationState,
   type DroneState,
   type IncidentState,
 } from '@lir/shared';
 import type { SiteFeature } from '../api';
-import { clockTime } from './peopleModel';
+import { clockTime, compassPoint } from './peopleModel';
 import type { ParticipantMapPosition } from '../components/MapCanvas';
 import { recentTrail, type DroneMapPosition } from '../components/droneMapModel';
 import { detectionLabel, lookingAtPlace } from '../components/liveViewModel';
@@ -136,6 +141,44 @@ export function previousZoneFeatures(
       id: `previous:${feature.id}`,
       properties: { ...feature.properties, label: replaced(feature.properties.annotationId) },
     })),
+  };
+}
+
+/** Wind arrow at the incident (pointing downwind) and the smoke plume estimate. */
+export function windFeatures(input: {
+  wind: WindReading | null;
+  areaRing: ReadonlyArray<readonly number[]> | null;
+  location?: { lat: number; lng: number };
+  now: number;
+}): { wind: MapFeature[]; plume: MapFeature[] } {
+  const { wind } = input;
+  if (!wind) return { wind: [], plume: [] };
+  const centre = input.areaRing ? ringCentre(input.areaRing) : input.location;
+  if (!centre) return { wind: [], plume: [] };
+  const anchor = destination(centre, wind.fromDeg, 120);
+  const age = formatAgeWords(Math.max(0, input.now - wind.capturedAt));
+  const source = wind.source === 'manual' ? `set by hand ${age} ago` : `${wind.sourceLabel ?? 'drone'} · ${age}`;
+  return {
+    wind: [
+      {
+        id: 'wind',
+        geometry: { type: 'Point', coordinates: [anchor.lng, anchor.lat] },
+        properties: {
+          downwindDeg: downwindDeg(wind),
+          label: `Wind ${Math.round(wind.speedMps)} m/s from ${compassPoint(wind.fromDeg)} · ${source}`,
+          source: wind.source,
+        },
+      },
+    ],
+    plume: input.areaRing
+      ? [
+          {
+            id: 'plume',
+            geometry: { type: 'Polygon', coordinates: [plumeCone(centre, wind) as [number, number][]] },
+            properties: { label: 'Smoke plume estimate' },
+          },
+        ]
+      : [],
   };
 }
 

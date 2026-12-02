@@ -19,6 +19,7 @@ import {
   type IncidentDrone,
   type IncidentStateParticipant,
   createAnnotation,
+  setIncidentWind,
 } from '../api';
 import type { IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
@@ -1419,6 +1420,15 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                     ok: false as const,
                     message: error instanceof Error ? error.message : 'Could not save to the map.',
                   };
+                }
+              }}
+              onSetWind={async (wind) => {
+                if (!incidentSessionToken) return 'Join the incident first.';
+                try {
+                  await setIncidentWind(incident.id, incidentSessionToken, wind);
+                  return null;
+                } catch (error) {
+                  return error instanceof Error ? error.message : 'Could not set the wind.';
                 }
               }}
               onDiscussAnnotation={({ callsign, label }) => {

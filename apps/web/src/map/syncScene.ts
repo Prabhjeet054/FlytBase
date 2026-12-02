@@ -1,7 +1,6 @@
-import type { LatLng } from '@lir/shared';
+import { currentWind, type IncidentState, type LatLng } from '@lir/shared';
 import type { SiteFeature } from '../api';
 import type { DroneMapPosition } from '../components/droneMapModel';
-import type { IncidentState } from '@lir/shared';
 import {
   cameraFeatures,
   incidentPoint,
@@ -9,6 +8,7 @@ import {
   messagePins,
   personTrailFeatures,
   previousZoneFeatures,
+  windFeatures,
   trailFeatures,
   zoneFeatures,
 } from './liveFeatures';
@@ -78,6 +78,20 @@ export function syncScene(input: {
   const previous = previousZoneFeatures(input.incident.annotations);
   input.map.sync('previous-zones', previous.lines);
   input.map.sync('previous-zone-labels', previous.labels);
+  const area = Object.values(input.incident.annotations).find(
+    (annotation) => annotation.category === 'incident_area' && annotation.status === 'active',
+  );
+  const areaRing =
+    area && area.geometry.type === 'Polygon' ? (area.geometry.coordinates[0] ?? null) : null;
+  const manual = input.incident.incident?.wind;
+  const wind = windFeatures({
+    wind: currentWind({ drones: input.incident.drones, manual }),
+    areaRing,
+    location: input.location,
+    now: input.now,
+  });
+  input.map.sync('wind', wind.wind);
+  input.map.sync('plume', wind.plume);
   input.map.sync('pins', [...zones.pins, ...messagePins(input.incident.messages)]);
   input.map.sync('media', mediaFeatures(input.incident.media));
   input.map.sync('incident-area', zones.incidentArea);

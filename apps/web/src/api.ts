@@ -583,6 +583,21 @@ export function createAnnotation(
   );
 }
 
+export function setIncidentWind(
+  incidentId: string,
+  sessionToken: string,
+  wind: { speedMps: number; fromDeg: number },
+) {
+  return request<{ wind: { speedMps: number; fromDeg: number; setAt: number } }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/wind`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(wind),
+    },
+  );
+}
+
 export function removeAnnotation(incidentId: string, sessionToken: string, annotationId: string) {
   return request<{ removed: true }>(
     `/api/incidents/${encodeURIComponent(incidentId)}/annotations/${encodeURIComponent(annotationId)}`,

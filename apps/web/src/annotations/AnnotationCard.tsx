@@ -1,4 +1,4 @@
-import { formatAgeWords, type AnnotationState } from '@lir/shared';
+import { areaGrowth, formatAgeWords, type AnnotationState } from '@lir/shared';
 import { Icon } from '../components/Icon';
 import { clockTime, compassPoint, formatDistance } from '../map/peopleModel';
 import { distanceAndBearing } from '../map/peopleModel';
@@ -19,7 +19,10 @@ export function AnnotationCard({
   onShowHistory,
   onClose,
   receipts,
+  versions = [],
 }: {
+  /** Every version of this annotation, oldest first. */
+  versions?: readonly AnnotationState[];
   /** Command's view of who has confirmed a no-go change. */
   receipts?: readonly ReceiptRow[];
   annotation: AnnotationState;
@@ -111,6 +114,30 @@ export function AnnotationCard({
           </button>
         )}
       </div>
+      {versions.length > 1 && (
+        <section className="version-history" aria-label="Version history">
+          <strong>History</strong>
+          {annotation.category === 'incident_area' &&
+            (() => {
+              const growth = areaGrowth(versions);
+              if (!growth) return null;
+              const verb = growth.percent >= 0 ? 'grew' : 'shrank';
+              return (
+                <p className="area-growth" data-area-growth>
+                  area {verb} {Math.abs(growth.percent)}% in {growth.minutes} min
+                </p>
+              );
+            })()}
+          <ol data-version-history>
+            {versions.map((version) => (
+              <li key={version.id} data-version-status={version.status}>
+                v{version.version} · {clockTime(version.createdAt)}
+                {version.status === 'active' ? ' · current' : ''}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {receipts && receipts.length > 0 && (
         <ReceiptList title={`Who has seen ${annotation.callsign ?? 'this zone'}`} rows={receipts} />
       )}

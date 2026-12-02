@@ -145,6 +145,26 @@ export {
 } from './annotations/geofence.js';
 export type { LineSideResult, NoGoHit } from './annotations/geofence.js';
 export {
+  PLUME,
+  angleBetween,
+  areaGrowth,
+  areaIncluding,
+  assessStaging,
+  currentWind,
+  destination,
+  distanceToAreaEdge,
+  downwindDeg,
+  droneWind,
+  hotspotsOutsideArea,
+  insidePlume,
+  nearestRoad,
+  normalizeBearing,
+  plumeCone,
+  ringCentre,
+  upwindCheck,
+} from './annotations/staging.js';
+export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
+export {
   ringSelfIntersects,
   segmentsIntersect,
   validateAnnotationGeometry,
@@ -256,8 +276,13 @@ export type {
   PointGeometry,
   PolygonGeometry,
 } from './schemas/geometry.js';
-export { incidentSchema, incidentStatusSchema, incidentTypeSchema } from './schemas/incident.js';
-export type { Incident, IncidentStatus, IncidentType } from './schemas/incident.js';
+export {
+  incidentSchema,
+  incidentStatusSchema,
+  incidentTypeSchema,
+  manualWindSchema,
+} from './schemas/incident.js';
+export type { Incident, IncidentStatus, IncidentType, ManualWind } from './schemas/incident.js';
 export { mediaKindSchema, mediaRefSchema } from './schemas/media.js';
 export type { MediaKind, MediaRef } from './schemas/media.js';
 export {

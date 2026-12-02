@@ -1,6 +1,9 @@
 import {
   CATEGORY_KINDS,
+  assessStaging,
   canCreateCategory,
+  type RoadLike,
+  type WindReading,
   validateAnnotationGeometry,
   type AnnotationCategory,
   type AnnotationState,
@@ -46,7 +49,14 @@ export function AnnotationComposer({
   onCancel,
   onSubmit,
   base = null,
+  staging,
 }: {
+  /** What the staging helper needs: the incident area, wind and site roads. */
+  staging?: {
+    areaRing: ReadonlyArray<readonly number[]> | null;
+    wind: WindReading | null;
+    roads: readonly RoadLike[];
+  };
   /** Set when drawing a new version of an existing zone. */
   base?: AnnotationState | null;
   role: string;
@@ -78,6 +88,19 @@ export function AnnotationComposer({
     base?.forbiddenSide ?? null,
   );
   const needsSide = category === 'no_go' && drawn?.kind === 'line';
+  const stagingPoint =
+    category === 'staging' && drawn?.geometry.type === 'Point'
+      ? { lng: drawn.geometry.coordinates[0] ?? 0, lat: drawn.geometry.coordinates[1] ?? 0 }
+      : null;
+  const assessment =
+    stagingPoint && staging?.areaRing
+      ? assessStaging({
+          candidate: stagingPoint,
+          areaRing: staging.areaRing,
+          wind: staging.wind,
+          roads: staging.roads,
+        })
+      : null;
 
   useEffect(() => {
     if (!drawn) return;
@@ -207,6 +230,36 @@ export function AnnotationComposer({
           </button>
         ))}
       </fieldset>
+      {stagingPoint && (
+        <section className="staging-check" aria-label="Is this a good staging point?" data-staging-check>
+          {!assessment ? (
+            <p>Draw the incident area first to check this spot against it.</p>
+          ) : (
+            <ul>
+              <li data-check="upwind" data-ok={assessment.upwind ? 'true' : 'false'}>
+                {!staging?.wind
+                  ? 'Wind unknown — set the wind to check upwind'
+                  : assessment.upwind
+                    ? `Upwind of the incident (${Math.round(assessment.angleDeg)}° off the wind)`
+                    : `Not upwind (${Math.round(assessment.angleDeg)}° off the wind)`}
+              </li>
+              <li data-check="plume" data-ok={assessment.inPlume ? 'false' : 'true'}>
+                {assessment.inPlume ? 'Inside the smoke plume estimate' : 'Outside the smoke plume estimate'}
+              </li>
+              <li data-check="edge" data-ok={assessment.edgeDistanceM >= 100 ? 'true' : 'false'}>
+                {assessment.edgeDistanceM === 0
+                  ? 'Inside the incident area'
+                  : `${Math.round(assessment.edgeDistanceM)} m from the incident area edge`}
+              </li>
+              {assessment.road && (
+                <li data-check="road" data-ok="true">
+                  Nearest access: {assessment.road.label} ({Math.round(assessment.road.distanceM)} m)
+                </li>
+              )}
+            </ul>
+          )}
+        </section>
+      )}
       {needsSide && (
         <fieldset className="annotation-severity" data-forbidden-side-picker>
           <legend>Which side is forbidden? (facing the way you drew the line)</legend>

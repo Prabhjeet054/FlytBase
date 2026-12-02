@@ -12,7 +12,8 @@ export const COMMAND_ROLES: readonly ParticipantRole[] = ['owner', 'commander'];
 export const CATEGORY_EDITORS: Partial<Record<AnnotationCategory, readonly ParticipantRole[]>> = {
   no_go: COMMAND_ROLES,
   search_sector: COMMAND_ROLES,
-  incident_area: COMMAND_ROLES,
+  // Prompt 31: the drone operator keeps the incident area current as it spreads.
+  incident_area: ['owner', 'commander', 'operator'],
 };
 
 export function canCreateCategory(role: string, category: AnnotationCategory): boolean {
