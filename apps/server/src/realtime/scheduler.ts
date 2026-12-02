@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Priority, priorityOf, type IncidentEvent, type TelemetryValue } from '@lir/shared';
+import { droneStreamRoom } from './rooms.js';
 
 export const SCHEDULER_TICK_MS = 50;
 export const DEFAULT_DOWNLINK_MBPS = 2;
@@ -39,6 +40,7 @@ export interface ClientLinkMetrics {
 
 export interface VideoFramePayload {
   droneId: string;
+  streamId?: string;
   capturedAt: number;
   frameId?: string;
   data?: string;
@@ -69,6 +71,8 @@ export interface SchedulableSocketLike {
     emit(event: string, ...args: unknown[]): unknown;
   };
   emit(event: string, ...args: unknown[]): unknown;
+  /** Socket.IO room set. When present, video is sent only to joined stream rooms. */
+  rooms?: { has(room: string): boolean };
 }
 
 interface ScheduledItem {
@@ -263,8 +267,9 @@ function resolveCoalesceMetadata(
     return { coalesceKey: `telemetry:${event.payload.droneId}` };
   }
   if (priority === Priority.P5 && event.type === 'drone.stream.state') {
+    const streamId = event.payload.streamId;
     return {
-      coalesceKey: `video-state:${event.payload.droneId}`,
+      coalesceKey: `video-state:${event.payload.droneId}${streamId ? `:${streamId}` : ''}`,
       isVideoFrame: true,
       videoDroneId: event.payload.droneId,
     };
@@ -425,10 +430,19 @@ export class PrioritySendScheduler {
     options?: { targetSocketId?: string; forceStill?: boolean },
   ): void {
     this.latestVideoFrames.set(`${incidentId}:${frame.droneId}`, frame);
+    if (frame.streamId) {
+      this.latestVideoFrames.set(`${incidentId}:${frame.droneId}:${frame.streamId}`, frame);
+    }
+    const room = frame.streamId
+      ? droneStreamRoom(incidentId, frame.droneId, frame.streamId)
+      : undefined;
 
     for (const state of this.sockets.values()) {
       if (options?.targetSocketId && state.socket.id !== options.targetSocketId) continue;
       if (!options?.targetSocketId && state.incidentId !== incidentId) continue;
+      if (room && !options?.targetSocketId && state.socket.rooms && !state.socket.rooms.has(room)) {
+        continue;
+      }
 
       const quality = resolveEffectiveQuality(state.metrics, getWriteBufferLength(state.socket));
       if (quality === 'very_bad' && !options?.forceStill) {
@@ -479,7 +493,7 @@ export class PrioritySendScheduler {
         payload: outgoingFrame,
         byteSize: estimateJsonBytes(outgoingFrame),
         enqueuedAt: this.now(),
-        coalesceKey: `video-frame:${frame.droneId}`,
+        coalesceKey: `video-frame:${frame.droneId}${frame.streamId ? `:${frame.streamId}` : ''}`,
         isVideoFrame: true,
         videoDroneId: frame.droneId,
         isStillRequest: Boolean(options?.forceStill),
@@ -501,6 +515,15 @@ export class PrioritySendScheduler {
         coalesceKey: `telemetry-live:${payload.droneId}`,
       });
     }
+  }
+
+  deliverCachedFrame(socketId: string, droneId: string, streamId: string): boolean {
+    const state = this.sockets.get(socketId);
+    if (!state) return false;
+    const latest = this.latestVideoFrames.get(`${state.incidentId}:${droneId}:${streamId}`);
+    if (!latest) return false;
+    this.enqueueVideoFrame(state.incidentId, latest, { targetSocketId: socketId });
+    return true;
   }
 
   requestVideoStill(socketId: string, droneId: string): boolean {

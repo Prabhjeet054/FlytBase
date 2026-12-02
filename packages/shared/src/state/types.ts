@@ -80,6 +80,8 @@ export interface DroneState {
   position?: EntityPosition;
   streamState: DroneStreamStateValue;
   streamStateUpdatedAt?: TimestampMs;
+  /** Per-stream health. The drone-level streamState is the best stream still worth showing. */
+  streamById?: Record<string, DroneStreamStateValue>;
   warnings: DroneWarning[];
 }
 

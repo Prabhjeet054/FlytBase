@@ -580,6 +580,16 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     });
   }, [eventsQuery.data, stateQuery.data]);
 
+  const watchedDroneIds = Object.values(realtimeDrones)
+    .filter((drone) => drone.attached)
+    .map((drone) => drone.id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    realtimeClientRef.current?.watchDroneStreams(watchedDroneIds ? watchedDroneIds.split(',') : []);
+  }, [watchedDroneIds, connectionState]);
+
   useEffect(() => {
     if (!incidentId || !incidentSessionToken || (closedIncident && !isOperator)) return;
     const client = new RealtimeClient({

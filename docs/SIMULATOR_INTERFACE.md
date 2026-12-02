@@ -103,7 +103,7 @@ Server handling:
 - Stores the latest full-rate sample in memory immediately.
 - For every active incident the drone is currently attached to:
   - Maps to `drone.telemetry.sampled` **thinned to at most 1 event/second per drone** in the event log (plus `position.sampled` thinned via position move/interval policy).
-  - If no telemetry is received for **5 seconds**, the server marks the drone's source state `Disconnected` (`drone.stream.state = "disconnected"`) and appends a `drone.event` with `name: "link_lost"` under the `system` actor.
+  - If no telemetry is received for **5 seconds**, the server marks each stream `disconnected` (`drone.stream.state`) and appends a `drone.event` with `name: "link_lost"` under the `simulator` actor.
 
 ### `drone.event`
 
@@ -127,11 +127,11 @@ Operational or safety event emitted by the aircraft/simulator.
 }
 ```
 
-Maps to `drone.event` in attached incidents (and sets stream/source `disconnected` on `link_lost`).
+Maps to `drone.event` in attached incidents under actor kind `simulator`. `link_lost` sets every stream to `disconnected`. `stream_stopped` / `stream_started` (with `data.streamId`) set that stream to `stopped` or back to live/delayed.
 
 ### `drone.detection`
 
-AI/sensor detection reported from an onboard stream (`label`: `'person' | 'hotspot' | 'vehicle' | string`, `confidence` `[0, 1]`, `lat`, `lng`, optional `bbox`). Maps to `drone.event` (`name: 'detection'`) on attached incidents.
+AI/sensor detection reported from an onboard stream (`label`: `'person' | 'hotspot' | 'vehicle' | string`, `confidence` `[0, 1]`, `lat`, `lng`, optional `bbox`). Maps to `drone.event` (`name: 'detection'`) and an `alert.raised` whose message names the stream and the nearest site feature (point-in-polygon, for example `Thermal: person detected on roof of Building B`).
 
 ```json
 {
@@ -181,7 +181,12 @@ Video frames MUST be sent as WebSocket **binary** messages structured as:
 Server handling:
 
 - Validates the 64-byte header and non-empty payload.
-- Marks the attached incident drone stream state `live` (`drone.stream.state`) and forwards the frame via `PrioritySendScheduler.enqueueVideoFrame` (`P5` `socket.volatile`, adapted per connected client's link budget).
+- Keeps the latest JPEG per stream in memory. A viewer that emits `drone.video.subscribe` `{ droneId, streamId }` joins `incident:<id>:drone:<droneId>:<streamId>` and immediately receives that frame. Frames are forwarded only to sockets in that room, through the priority scheduler at P5 on `socket.volatile`.
+- Each stream moves `live` (frame age ≤ 1.5 s) → `delayed` (≤ 4 s) → `frozen` (telemetry still arriving, no new frame for > 4 s) → `stopped` (simulator `stream_stopped`) → `disconnected` (link lost). Transitions append `drone.stream.state` with `streamId`.
+
+### Review stills, not full video
+
+The server does **not** record a video file. Storage keeps JPEG stills only: one keyframe every 5 s per active stream, plus every frame inside ±10 s of a detection or a `video.still.request`. Files go to `UPLOAD_DIR/incidents/<id>/frames/` and are logged as `media` rows of kind `snapshot`, linked by a `media.shared` event. Full-rate video stays in memory for live viewers and is discarded.
 
 ---
 

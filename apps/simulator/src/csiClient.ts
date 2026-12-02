@@ -224,9 +224,27 @@ export class DroneSimulatorService {
   }
   stopStream(droneId: string, streamId: string): void {
     this.streams.stop(droneId, streamId);
+    this.publishCsi({
+      type: 'drone.event',
+      droneId,
+      capturedAt: this.now(),
+      kind: 'stream_stopped',
+      severity: 'info',
+      message: `Stream ${streamId} stopped`,
+      data: { streamId },
+    });
   }
   startStream(droneId: string, streamId: string): void {
     this.streams.start(droneId, streamId);
+    this.publishCsi({
+      type: 'drone.event',
+      droneId,
+      capturedAt: this.now(),
+      kind: 'stream_started',
+      severity: 'info',
+      message: `Stream ${streamId} started`,
+      data: { streamId },
+    });
   }
 
   setStreamEncode(droneId: string, streamId: string, patch: Partial<StreamEncodeSettings>): void {

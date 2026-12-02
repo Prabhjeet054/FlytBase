@@ -514,4 +514,35 @@ describe('PrioritySendScheduler', () => {
     offlineSocket.calls[0]!.ack?.();
     expect(scheduler.getSocketStats(offlineSocket.id)?.pendingP0Acks).toBe(0);
   });
+
+  it('sends a stream only to its room and replays the cached frame on subscribe', () => {
+    const scheduler = new PrioritySendScheduler({ autoStart: false, now: () => 1_000 });
+    const watching = new MockSocket('watching', pA);
+    const hidden = new MockSocket('hidden', pB);
+    const watchingRooms = new Set([`incident:${incidentId}:drone:${drone1}:thermal`]);
+    const hiddenRooms = new Set([`incident:${incidentId}`]);
+    (watching as MockSocket & { rooms: Set<string> }).rooms = watchingRooms;
+    (hidden as MockSocket & { rooms: Set<string> }).rooms = hiddenRooms;
+    scheduler.registerSocket(watching);
+    scheduler.registerSocket(hidden);
+    scheduler.enqueueVideoFrame(incidentId, {
+      droneId: drone1,
+      streamId: 'thermal',
+      capturedAt: 1_000,
+      data: 'data:image/jpeg;base64,aaa',
+    });
+    scheduler.tick();
+    expect(watching.calls.filter((call) => call.event === 'drone.video.frame')).toHaveLength(1);
+    expect(watching.calls[0]?.viaVolatile).toBe(true);
+    expect(hidden.calls.filter((call) => call.event === 'drone.video.frame')).toHaveLength(0);
+
+    const late = new MockSocket('late', pA);
+    const lateRooms = new Set<string>();
+    (late as MockSocket & { rooms: Set<string> }).rooms = lateRooms;
+    scheduler.registerSocket(late);
+    lateRooms.add(`incident:${incidentId}:drone:${drone1}:thermal`);
+    expect(scheduler.deliverCachedFrame(late.id, drone1, 'thermal')).toBe(true);
+    scheduler.tick();
+    expect(late.calls.some((call) => call.event === 'drone.video.frame')).toBe(true);
+  });
 });

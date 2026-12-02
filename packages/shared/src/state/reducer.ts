@@ -382,10 +382,24 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
     }
 
     case 'drone.stream.state': {
-      const { droneId, state } = event.payload;
+      const { droneId, streamId, state } = event.payload;
       const drone = draft.drones[droneId];
       if (drone) {
-        drone.streamState = state;
+        if (streamId !== undefined) {
+          drone.streamById = { ...drone.streamById, [streamId]: state };
+          const states = Object.values(drone.streamById);
+          drone.streamState = states.includes('live')
+            ? 'live'
+            : states.includes('delayed')
+              ? 'delayed'
+              : states.includes('frozen')
+                ? 'frozen'
+                : states.includes('stopped')
+                  ? 'stopped'
+                  : state;
+        } else {
+          drone.streamState = state;
+        }
         drone.streamStateUpdatedAt = event.recordedAt;
       }
       break;

@@ -622,7 +622,7 @@ describe('CsiGateway (csi/1)', () => {
     const linkLostEvent = harness.events.find(
       (e) => e.type === 'drone.event' && e.payload.name === 'link_lost',
     );
-    expect(streamDisconnect?.actor).toEqual({ kind: 'system', id: 'csi' });
-    expect(linkLostEvent?.actor).toEqual({ kind: 'system', id: 'csi' });
+    expect(streamDisconnect?.actor).toEqual({ kind: 'simulator', id: 'sim-watchdog' });
+    expect(linkLostEvent?.actor).toEqual({ kind: 'simulator', id: 'sim-watchdog' });
   });
 });

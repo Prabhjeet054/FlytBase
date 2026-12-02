@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
@@ -25,13 +25,18 @@ import type { EventStore } from '../events/eventStore.js';
 import { recordPosition } from '../positions/recordPosition.js';
 import { shouldAppendPositionEvent, type PositionPoint } from '../positions/thin.js';
 import { normalizeSampleTimestamps } from '../positions/timestamps.js';
+import { detectionAlertMessage, detectionPlace } from './detectionPlace.js';
+import { FrameArchive } from './frameArchive.js';
+import { ensureStream, nextStreamState, type StreamHealth } from './streamHealth.js';
+import { getSite } from '../sites.js';
 import type { PrioritySendScheduler } from '../realtime/scheduler.js';
 
 export const CSI_WS_PATH = '/csi';
 export const CSI_TELEMETRY_LOG_INTERVAL_MS = 1_000;
 export const CSI_LINK_LOSS_TIMEOUT_MS = 5_000;
 export const CSI_LINK_CHECK_INTERVAL_MS = 1_000;
-export const CSI_SYSTEM_ACTOR: Actor = { kind: 'system', id: 'csi' };
+/** Simulator-sourced log actor used when a connection has no simulator id yet. */
+export const CSI_SYSTEM_ACTOR: Actor = { kind: 'simulator', id: 'csi' };
 
 export interface CsiLatestTelemetry {
   capturedAt: number;
@@ -59,6 +64,7 @@ export interface CsiDroneRuntime {
   lastTelemetryLoggedAtByIncident: Map<string, number>;
   lastPositionLoggedByIncident: Map<string, PositionPoint>;
   lastStreamStateByIncident: Map<string, DroneStreamStateValue>;
+  streamHealth: Map<string, StreamHealth>;
 }
 
 export interface AvailableDroneSummary {
@@ -95,6 +101,7 @@ export interface CsiGatewayOptions {
   linkCheckIntervalMs?: number;
   now?: () => number;
   autoStartWatchdog?: boolean;
+  uploadDir?: string;
 }
 
 function sha256(value: string): Buffer {
@@ -129,6 +136,7 @@ export class CsiGateway {
   private readonly linkLossTimeoutMs: number;
   private readonly linkCheckIntervalMs: number;
   private readonly now: () => number;
+  private readonly archive: FrameArchive | null;
 
   private readonly simulators = new Set<SimulatorSession>();
   private readonly drones = new Map<string, CsiDroneRuntime>();
@@ -148,6 +156,9 @@ export class CsiGateway {
     this.linkLossTimeoutMs = options.linkLossTimeoutMs ?? CSI_LINK_LOSS_TIMEOUT_MS;
     this.linkCheckIntervalMs = options.linkCheckIntervalMs ?? CSI_LINK_CHECK_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
+    this.archive = options.uploadDir
+      ? new FrameArchive(options.uploadDir, options.prisma, options.eventStore)
+      : null;
     this.wss = new WebSocketServer({ noServer: true });
 
     if (options.autoStartWatchdog ?? true) {
@@ -229,6 +240,17 @@ export class CsiGateway {
 
       await this.markDroneLinkLost(drone, currentTime, 'No telemetry received for 5 s');
     }
+    await this.evaluateStreamHealth();
+  }
+
+  noteSnapshotRequest(incidentId: string, droneId: string, streamId?: string): void {
+    const at = this.now();
+    if (!this.archive) return;
+    if (streamId) {
+      void this.archive.noteInterest(incidentId, droneId, streamId, at);
+      return;
+    }
+    void this.archive.noteInterestForDrone(incidentId, droneId, at);
   }
 
   notifyDroneRequest(event: IncidentEvent): void {
@@ -608,32 +630,41 @@ export class CsiGateway {
       streamId: header.streamId,
     });
     drone.lastVideoAt = receivedAt;
+    const health = ensureStream(drone, header.streamId);
+    health.lastFrameAt = receivedAt;
+    health.stopped = false;
 
     const dataUrl = `data:${header.mime};base64,${Buffer.from(payload).toString('base64')}`;
     const scheduler = this.getScheduler?.();
     const incidentIds = await this.getAttachedActiveIncidentIds(header.droneId);
+    const actor = this.actorFor(session.simulatorId);
+    const position = drone.latestTelemetry?.position;
 
     for (const incidentId of incidentIds) {
-      if (drone.lastStreamStateByIncident.get(incidentId) !== 'live') {
-        drone.lastStreamStateByIncident.set(incidentId, 'live');
-        await this.eventStore.append(
-          incidentId,
-          'drone.stream.state',
-          CSI_SYSTEM_ACTOR,
-          receivedAt,
-          {
-            droneId: header.droneId,
-            state: 'live',
-          },
-        );
-      }
+      await this.emitStreamState(drone, incidentId, header.streamId, 'live', receivedAt, actor);
       scheduler?.enqueueVideoFrame(incidentId, {
         droneId: header.droneId,
+        streamId: header.streamId,
         capturedAt: normalized.capturedAt,
         frameId: `${header.streamId}:${header.frameNo}`,
         data: dataUrl,
         width: header.width,
         height: header.height,
+      });
+      await this.archive?.accept({
+        incidentId,
+        droneId: header.droneId,
+        streamId: header.streamId,
+        frameNo: header.frameNo,
+        jpeg: payload,
+        width: header.width,
+        height: header.height,
+        capturedAt: normalized.capturedAt,
+        receivedAt,
+        ...(position
+          ? { lat: position.lat, lng: position.lng, headingDeg: position.headingDeg }
+          : {}),
+        actor,
       });
     }
   }
@@ -658,6 +689,7 @@ export class CsiGateway {
           sourceConnected: true,
           linkLost: false,
           lastTelemetryAt: now,
+          streamHealth: existing.streamHealth ?? new Map(),
         }
       : {
           id: msg.droneId,
@@ -677,6 +709,7 @@ export class CsiGateway {
           lastTelemetryLoggedAtByIncident: new Map(),
           lastPositionLoggedByIncident: new Map(),
           lastStreamStateByIncident: new Map(),
+          streamHealth: new Map(),
         };
     this.drones.set(msg.droneId, runtime);
 
@@ -850,6 +883,7 @@ export class CsiGateway {
     }
 
     const receivedAt = this.now();
+    const streamId = typeof msg.data?.streamId === 'string' ? msg.data.streamId : undefined;
     if (msg.kind === 'link_lost') {
       drone.sourceConnected = false;
       drone.linkLost = true;
@@ -859,6 +893,11 @@ export class CsiGateway {
       drone.linkLost = false;
       drone.status = 'connected';
       drone.lastTelemetryAt = receivedAt;
+    } else if (msg.kind === 'stream_stopped' && streamId) {
+      ensureStream(drone, streamId).stopped = true;
+    } else if (msg.kind === 'stream_started' && streamId) {
+      const health = ensureStream(drone, streamId);
+      health.stopped = false;
     } else if (msg.kind === 'landed') {
       drone.status = 'landed';
     } else if (msg.kind === 'took_off') {
@@ -871,24 +910,27 @@ export class CsiGateway {
     });
 
     const incidentIds = await this.getAttachedActiveIncidentIds(msg.droneId);
+    const actor = this.actorFor(session.simulatorId);
     for (const incidentId of incidentIds) {
-      if (
-        msg.kind === 'link_lost' &&
-        drone.lastStreamStateByIncident.get(incidentId) !== 'disconnected'
-      ) {
-        drone.lastStreamStateByIncident.set(incidentId, 'disconnected');
-        await this.eventStore.append(
-          incidentId,
-          'drone.stream.state',
-          CSI_SYSTEM_ACTOR,
-          receivedAt,
-          {
-            droneId: msg.droneId,
-            state: 'disconnected',
-          },
-        );
+      if (msg.kind === 'link_lost') {
+        await this.disconnectStreams(drone, incidentId, receivedAt, actor);
+      } else if (msg.kind === 'stream_stopped' && streamId) {
+        await this.emitStreamState(drone, incidentId, streamId, 'stopped', receivedAt, actor);
+      } else if (msg.kind === 'stream_started' && streamId) {
+        const health = ensureStream(drone, streamId);
+        const resumed = nextStreamState({
+          now: receivedAt,
+          lastFrameAt: health.lastFrameAt,
+          lastTelemetryAt: drone.lastTelemetryAt,
+          telemetryFreshMs: this.linkLossTimeoutMs,
+          stopped: false,
+          linkLost: false,
+        });
+        if (resumed) {
+          await this.emitStreamState(drone, incidentId, streamId, resumed, receivedAt, actor);
+        }
       }
-      await this.eventStore.append(incidentId, 'drone.event', CSI_SYSTEM_ACTOR, receivedAt, {
+      await this.eventStore.append(incidentId, 'drone.event', actor, receivedAt, {
         droneId: msg.droneId,
         name: msg.kind,
         detail: msg.message,
@@ -926,14 +968,32 @@ export class CsiGateway {
     }
 
     const receivedAt = this.now();
-    const detail = `${msg.label} (${Math.round(msg.confidence * 100)}%) @ ${msg.lat.toFixed(5)}, ${msg.lng.toFixed(5)} [${msg.streamId}]`;
     const incidentIds = await this.getAttachedActiveIncidentIds(msg.droneId);
+    const actor = this.actorFor(session.simulatorId);
     for (const incidentId of incidentIds) {
-      await this.eventStore.append(incidentId, 'drone.event', CSI_SYSTEM_ACTOR, receivedAt, {
+      const site = await this.siteForIncident(incidentId);
+      const place = detectionPlace(site, msg.lat, msg.lng);
+      const detail = place
+        ? `${msg.label} (${Math.round(msg.confidence * 100)}%) on ${place.phrase} [${msg.streamId}]`
+        : `${msg.label} (${Math.round(msg.confidence * 100)}%) @ ${msg.lat.toFixed(5)}, ${msg.lng.toFixed(5)} [${msg.streamId}]`;
+      await this.eventStore.append(incidentId, 'drone.event', actor, receivedAt, {
         droneId: msg.droneId,
         name: 'detection',
         detail,
       });
+      await this.eventStore.append(incidentId, 'alert.raised', actor, receivedAt, {
+        id: randomUUID(),
+        kind: 'custom',
+        severity: msg.label === 'hotspot' ? 'critical' : 'warn',
+        subject: { droneId: msg.droneId },
+        message: detectionAlertMessage({
+          streamId: msg.streamId,
+          label: msg.label,
+          ...(place ? { place: place.phrase } : {}),
+        }),
+        createdAt: receivedAt,
+      });
+      await this.archive?.noteInterest(incidentId, msg.droneId, msg.streamId, receivedAt);
     }
 
     this.sendAck(session, {
@@ -964,15 +1024,10 @@ export class CsiGateway {
     });
 
     const incidentIds = await this.getAttachedActiveIncidentIds(droneId);
+    const actor = this.actorFor(drone?.simulatorId ?? session.simulatorId);
     for (const incidentId of incidentIds) {
-      if (drone) {
-        drone.lastStreamStateByIncident.set(incidentId, 'disconnected');
-      }
-      await this.eventStore.append(incidentId, 'drone.stream.state', CSI_SYSTEM_ACTOR, now, {
-        droneId,
-        state: 'disconnected',
-      });
-      await this.eventStore.append(incidentId, 'drone.event', CSI_SYSTEM_ACTOR, now, {
+      if (drone) await this.disconnectStreams(drone, incidentId, now, actor);
+      await this.eventStore.append(incidentId, 'drone.event', actor, now, {
         droneId,
         name: 'unregistered',
         detail: 'Drone unregistered by simulator',
@@ -1016,17 +1071,93 @@ export class CsiGateway {
     });
 
     const incidentIds = await this.getAttachedActiveIncidentIds(drone.id);
+    const actor = this.actorFor(drone.simulatorId);
     for (const incidentId of incidentIds) {
-      drone.lastStreamStateByIncident.set(incidentId, 'disconnected');
-      await this.eventStore.append(incidentId, 'drone.stream.state', CSI_SYSTEM_ACTOR, now, {
-        droneId: drone.id,
-        state: 'disconnected',
-      });
-      await this.eventStore.append(incidentId, 'drone.event', CSI_SYSTEM_ACTOR, now, {
+      await this.disconnectStreams(drone, incidentId, now, actor);
+      await this.eventStore.append(incidentId, 'drone.event', actor, now, {
         droneId: drone.id,
         name: 'link_lost',
         detail,
       });
+    }
+  }
+
+  private actorFor(simulatorId: string | null | undefined): Actor {
+    return { kind: 'simulator', id: simulatorId && simulatorId.length > 0 ? simulatorId : 'csi' };
+  }
+
+  private async siteForIncident(incidentId: string) {
+    const incident = await this.prisma.incident.findUnique({
+      where: { id: incidentId },
+      select: { siteId: true },
+    });
+    return incident?.siteId ? getSite(incident.siteId) : undefined;
+  }
+
+  private async emitStreamState(
+    drone: CsiDroneRuntime,
+    incidentId: string,
+    streamId: string | undefined,
+    state: DroneStreamStateValue,
+    at: number,
+    actor: Actor,
+  ): Promise<void> {
+    if (streamId) {
+      const health = ensureStream(drone, streamId);
+      if (health.stateByIncident.get(incidentId) === state) return;
+      health.stateByIncident.set(incidentId, state);
+    } else if (drone.lastStreamStateByIncident.get(incidentId) === state) {
+      return;
+    }
+    drone.lastStreamStateByIncident.set(incidentId, state);
+    await this.eventStore.append(incidentId, 'drone.stream.state', actor, at, {
+      droneId: drone.id,
+      ...(streamId ? { streamId } : {}),
+      state,
+    });
+  }
+
+  private async disconnectStreams(
+    drone: CsiDroneRuntime,
+    incidentId: string,
+    at: number,
+    actor: Actor,
+  ): Promise<void> {
+    if (drone.streamHealth.size === 0) {
+      await this.emitStreamState(drone, incidentId, undefined, 'disconnected', at, actor);
+      return;
+    }
+    for (const streamId of drone.streamHealth.keys()) {
+      await this.emitStreamState(drone, incidentId, streamId, 'disconnected', at, actor);
+    }
+  }
+
+  private async evaluateStreamHealth(): Promise<void> {
+    const now = this.now();
+    for (const drone of this.drones.values()) {
+      if (drone.streamHealth.size === 0) continue;
+      const incidentIds = await this.getAttachedActiveIncidentIds(drone.id);
+      for (const incidentId of incidentIds) {
+        for (const [streamId, health] of drone.streamHealth) {
+          const state = nextStreamState({
+            now,
+            lastFrameAt: health.lastFrameAt,
+            lastTelemetryAt: drone.lastTelemetryAt,
+            telemetryFreshMs: this.linkLossTimeoutMs,
+            stopped: health.stopped,
+            linkLost: drone.linkLost || !drone.sourceConnected,
+          });
+          if (!state) continue;
+          await this.emitStreamState(
+            drone,
+            incidentId,
+            streamId,
+            state,
+            now,
+            this.actorFor(drone.simulatorId),
+          );
+        }
+      }
     }
   }
 

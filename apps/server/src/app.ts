@@ -4,6 +4,7 @@ import { type PrismaClient } from '@prisma/client';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
 import type { IncidentEvent } from '@lir/shared';
+import { z } from 'zod';
 import { registerApiRoutes } from './apiRoutes.js';
 import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
@@ -12,6 +13,7 @@ import type { EventStore } from './events/eventStore.js';
 import { handleSocketCommand } from './realtime/commands.js';
 import { PresenceDeltaBroadcaster, parseHeartbeatPayload } from './realtime/presence.js';
 import { IncidentProjectionManager } from './realtime/projections.js';
+import { droneStreamRoom } from './realtime/rooms.js';
 import { PrioritySendScheduler } from './realtime/scheduler.js';
 
 export type AppOptions = {
@@ -101,6 +103,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     eventStore,
     getScheduler: () => scheduler,
     logger: app.log,
+    uploadDir: config.UPLOAD_DIR,
     ...(options.csiOptions ?? {}),
   });
   registerApiRoutes(
@@ -272,6 +275,24 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       });
     });
 
+    socket.on('drone.video.subscribe', (payload: unknown) => {
+      const parsed = z
+        .object({ droneId: z.string().uuid(), streamId: z.string().min(1).max(16) })
+        .safeParse(payload);
+      if (!parsed.success) return;
+      const { droneId, streamId } = parsed.data;
+      void socket.join(droneStreamRoom(incidentId, droneId, streamId));
+      scheduler.deliverCachedFrame(socket.id, droneId, streamId);
+    });
+
+    socket.on('drone.video.unsubscribe', (payload: unknown) => {
+      const parsed = z
+        .object({ droneId: z.string().uuid(), streamId: z.string().min(1).max(16) })
+        .safeParse(payload);
+      if (!parsed.success) return;
+      void socket.leave(droneStreamRoom(incidentId, parsed.data.droneId, parsed.data.streamId));
+    });
+
     socket.on('video.still.request', (payload: unknown) => {
       if (
         typeof payload === 'object' &&
@@ -279,7 +300,12 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
         'droneId' in payload &&
         typeof payload.droneId === 'string'
       ) {
+        const streamId =
+          'streamId' in payload && typeof payload.streamId === 'string'
+            ? payload.streamId
+            : undefined;
         scheduler.requestVideoStill(socket.id, payload.droneId);
+        csi.noteSnapshotRequest(incidentId, payload.droneId, streamId);
       }
     });
 

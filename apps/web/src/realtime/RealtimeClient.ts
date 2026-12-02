@@ -125,6 +125,7 @@ export class RealtimeClient {
   private inFlightRangeFrom: number | null = null;
   private thinnedSeqs = new Set<number>();
   private eventListeners = new Set<(event: IncidentEvent) => void>();
+  private watchedStreams = new Set<string>();
   private clockSyncTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private cachedBattery: { battery: number; charging: boolean } | null = null;
@@ -258,6 +259,48 @@ export class RealtimeClient {
     this.socket.emit('video.still.request', { droneId });
   }
 
+  watchDroneStreams(
+    droneIds: readonly string[],
+    streamIds: readonly string[] = ['rgb', 'thermal'],
+  ): void {
+    const next = new Set<string>();
+    for (const droneId of droneIds) {
+      for (const streamId of streamIds) next.add(`${droneId}:${streamId}`);
+    }
+    if (!this.socket?.connected) {
+      this.watchedStreams = next;
+      return;
+    }
+    for (const key of this.watchedStreams) {
+      if (next.has(key)) continue;
+      const splitAt = key.indexOf(':');
+      this.socket.emit('drone.video.unsubscribe', {
+        droneId: key.slice(0, splitAt),
+        streamId: key.slice(splitAt + 1),
+      });
+    }
+    for (const key of next) {
+      if (this.watchedStreams.has(key)) continue;
+      const splitAt = key.indexOf(':');
+      this.socket.emit('drone.video.subscribe', {
+        droneId: key.slice(0, splitAt),
+        streamId: key.slice(splitAt + 1),
+      });
+    }
+    this.watchedStreams = next;
+  }
+
+  private flushWatchedStreams(): void {
+    if (!this.socket?.connected) return;
+    for (const key of this.watchedStreams) {
+      const splitAt = key.indexOf(':');
+      this.socket.emit('drone.video.subscribe', {
+        droneId: key.slice(0, splitAt),
+        streamId: key.slice(splitAt + 1),
+      });
+    }
+  }
+
   emitHeartbeat(override?: Partial<HeartbeatPayload> & { batteryPercent?: number }): void {
     if (!this.socket?.connected) return;
     const base = this.buildHeartbeatPayload();
@@ -360,6 +403,7 @@ export class RealtimeClient {
       this.startTimers();
       const lastSeq = this.store.getState().incidentState.lastSeq;
       socket.emit('hello', lastSeq > 0 ? { lastSeq } : {});
+      this.flushWatchedStreams();
       void this.runInitialClockSync();
     });
 

@@ -76,6 +76,8 @@ export const droneEventPayloadSchema = z.object({
 export const droneStreamStateSchema = z.enum([
   'live',
   'delayed',
+  'frozen',
+  'stopped',
   'stale',
   'disconnected',
   'unavailable',
@@ -83,6 +85,7 @@ export const droneStreamStateSchema = z.enum([
 
 export const droneStreamStatePayloadSchema = z.object({
   droneId: uuidSchema,
+  streamId: z.string().min(1).max(16).optional(),
   state: droneStreamStateSchema,
 });
 
