@@ -358,6 +358,13 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
         }
       }
       drone.lastTelemetryAt = Math.max(drone.lastTelemetryAt, payload.capturedAt);
+      if (payload.camera && payload.capturedAt >= (drone.camera?.capturedAt ?? 0)) {
+        drone.camera = {
+          ...payload.camera,
+          capturedAt: payload.capturedAt,
+          receivedAt: payload.receivedAt,
+        };
+      }
       break;
     }
 

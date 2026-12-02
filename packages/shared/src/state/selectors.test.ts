@@ -4,7 +4,8 @@ import type {
   IncidentEventOf,
   IncidentEventType,
 } from '../schemas/incident-event.js';
-import { buildState } from './reducer.js';
+import { fromEnu } from '../geo/footprint.js';
+import { buildState, createInitialState } from './reducer.js';
 import {
   activeZones,
   dronesSeeingPoint,
@@ -317,8 +318,8 @@ describe('incident state selectors', () => {
     expect(grouped.Bravo?.map((p) => p.id)).toEqual([bravo1Id]);
   });
 
-  it('provides dronesSeeingPoint() stub returning empty array', () => {
-    expect(dronesSeeingPoint(state, 0.5, 0.5)).toEqual([]);
+  it('returns no drones for a point when none have a current camera', () => {
+    expect(dronesSeeingPoint(state, 0.5, 0.5, 1_700_000_000_000)).toEqual([]);
   });
 
   it('computes unreadFor(participantId) across all, direct, group, and area audiences', () => {
@@ -352,5 +353,81 @@ describe('incident state selectors', () => {
     // requiresAck: false -> always []
     expect(pendingAcks(state, msgNoAckId)).toEqual([]);
     expect(pendingAcks(state, 'missing-id')).toEqual([]);
+  });
+});
+
+describe('dronesSeeingPoint footprints', () => {
+  const now = 1_700_000_100_000;
+  const origin = { lat: 37.4, lng: -121.9 };
+
+  function place(eastM: number, northM: number) {
+    return fromEnu(origin, eastM, northM);
+  }
+
+  function addDrone(
+    state: ReturnType<typeof createInitialState>,
+    id: string,
+    name: string,
+    eastM: number,
+    ageMs: number,
+    northM = 0,
+  ) {
+    const position = place(eastM, northM);
+    state.drones[id] = {
+      id,
+      name,
+      model: 'Dock Drone M30T',
+      source: 'csi',
+      capabilities: [],
+      status: 'flying',
+      lastTelemetryAt: now - ageMs,
+      attached: true,
+      telemetry: {},
+      position: {
+        lat: position.lat,
+        lng: position.lng,
+        headingDeg: 0,
+        capturedAt: now - ageMs,
+        receivedAt: now - ageMs,
+      },
+      camera: {
+        altM: 100,
+        headingDeg: 0,
+        gimbalPitchDeg: -90,
+        gimbalYawDeg: 0,
+        fovHDeg: 80,
+        fovVDeg: 60,
+        zoom: 1,
+        streamKind: 'thermal',
+        capturedAt: now - ageMs,
+        receivedAt: now - ageMs,
+      },
+      streamState: 'live',
+      warnings: [],
+    };
+  }
+
+  it('returns the drones whose live or delayed footprints contain the point', () => {
+    const state = createInitialState();
+    addDrone(state, '33333333-3333-4333-8333-333333333331', 'Drone 1', 0, 400);
+    addDrone(state, '33333333-3333-4333-8333-333333333332', 'Drone 2', 50, 3_000);
+    addDrone(state, '33333333-3333-4333-8333-333333333333', 'Stale Drone', 0, 10_000, 250);
+
+    const onlyFirst = place(-70, 0);
+    const both = place(25, 0);
+    const neither = place(0, 250);
+
+    expect(
+      dronesSeeingPoint(state, onlyFirst.lat, onlyFirst.lng, now).map((drone) => drone.name),
+    ).toEqual(['Drone 1']);
+    expect(
+      dronesSeeingPoint(state, both.lat, both.lng, now)
+        .map((drone) => drone.name)
+        .sort(),
+    ).toEqual(['Drone 1', 'Drone 2']);
+    expect(dronesSeeingPoint(state, neither.lat, neither.lng, now)).toEqual([]);
+    expect(
+      dronesSeeingPoint(state, origin.lat, origin.lng, now).map((drone) => drone.name),
+    ).not.toContain('Stale Drone');
   });
 });

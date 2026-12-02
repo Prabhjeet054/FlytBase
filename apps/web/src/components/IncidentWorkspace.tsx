@@ -24,6 +24,7 @@ import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useViewerOffline } from '../hooks/useFreshness';
 import { ConnectionBanner } from './ConnectionBanner';
+import { droneColor, footprintForMap } from './droneMapModel';
 import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
@@ -380,6 +381,7 @@ function MobileContent({
   onSendMessage,
   onRequestStill,
   onDroneDetailChange,
+  focusRequest,
 }: {
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -395,6 +397,7 @@ function MobileContent({
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
   onRequestStill: (droneId: string) => void;
   onDroneDetailChange: (open: boolean) => void;
+  focusRequest?: { droneId: string; token: number } | null;
 }) {
   if (tab === 'People') {
     return (
@@ -419,6 +422,7 @@ function MobileContent({
         canManageDrones={canSendUrgent}
         onRequestStill={onRequestStill}
         onDetailChange={onDroneDetailChange}
+        focusRequest={focusRequest}
       />
     );
   }
@@ -506,6 +510,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
   const [leftTab, setLeftTab] = useState<'People' | 'Drones'>('People');
   const [droneDetailOpen, setDroneDetailOpen] = useState(false);
+  const [droneFocus, setDroneFocus] = useState<{ droneId: string; token: number } | null>(null);
+  const droneFocusToken = useRef(0);
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
@@ -539,11 +545,20 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const viewerOffline = useViewerOffline();
   const realtimeParticipants = useRealtimeStore((state) => state.incidentState.participants);
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
+  const droneTrails = useRealtimeStore((state) => state.droneTrails);
   const realtimeMessages = useRealtimeStore((state) => state.incidentState.messages);
   const realtimeReceipts = useRealtimeStore((state) => state.incidentState.receipts);
   const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
+  const openDroneFromMap = useCallback((droneId: string) => {
+    droneFocusToken.current += 1;
+    setLeftTab('Drones');
+    setActiveTab('Drones');
+    setDroneDetailOpen(true);
+    setSheetLevel(2);
+    setDroneFocus({ droneId, token: droneFocusToken.current });
+  }, []);
 
   useEffect(() => {
     if (
@@ -978,7 +993,12 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       <ConnectionBanner />
       {layoutMode === 'phone' ? (
         <header className="mobile-status-bar">
-          <IncidentStatusBar incident={incident} serverTime={serverTime} compact />
+          <IncidentStatusBar
+            incident={incident}
+            serverTime={serverTime}
+            compact
+            selfParticipantId={selfParticipant?.id}
+          />
           <div className="mobile-status-actions">
             {canManageInvites && (
               <button
@@ -1034,7 +1054,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             </span>
           </Link>
           <div className="workspace-incident-title">
-            <IncidentStatusBar incident={incident} serverTime={serverTime} />
+            <IncidentStatusBar
+              incident={incident}
+              serverTime={serverTime}
+              selfParticipantId={selfParticipant?.id}
+            />
             <span className="incident-id">{incident.id.slice(0, 8).toUpperCase()}</span>
           </div>
           <div className="header-controls">
@@ -1143,6 +1167,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 layout="desktop"
                 canManageDrones={isCurrentOwner || isOperator}
                 onRequestStill={requestDroneStill}
+                focusRequest={droneFocus}
               />
             )}
           </div>
@@ -1213,22 +1238,30 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                   },
                 ];
               })}
-              dronePositions={Object.values(realtimeDrones).flatMap((drone) =>
-                drone.attached && drone.position
-                  ? [
-                      {
-                        id: drone.id,
-                        name: drone.name,
-                        lat: drone.position.lat,
-                        lng: drone.position.lng,
-                        capturedAt: drone.position.capturedAt,
-                        receivedAt: drone.position.receivedAt,
-                        sourceConnected: drone.attached,
-                        isLastKnown: !drone.attached,
-                      },
-                    ]
-                  : [],
-              )}
+              dronePositions={Object.values(realtimeDrones).flatMap((drone) => {
+                if (!drone.attached || !drone.position) return [];
+                const linked = drone.status !== 'disconnected' && drone.status !== 'offline';
+                return [
+                  {
+                    id: drone.id,
+                    name: drone.name,
+                    lat: drone.position.lat,
+                    lng: drone.position.lng,
+                    headingDeg: drone.position.headingDeg ?? drone.camera?.headingDeg ?? 0,
+                    altM: drone.camera?.altM,
+                    capturedAt: drone.position.capturedAt,
+                    receivedAt: drone.position.receivedAt,
+                    cameraCapturedAt: drone.camera?.capturedAt,
+                    cameraReceivedAt: drone.camera?.receivedAt,
+                    sourceConnected: linked,
+                    isLastKnown: !linked,
+                    color: droneColor(drone.id),
+                    trail: droneTrails[drone.id],
+                    footprint: footprintForMap(drone),
+                  },
+                ];
+              })}
+              onSelectDrone={openDroneFromMap}
               manualPlacementEnabled={manualPlacementEnabled}
               onManualPosition={(position) => {
                 savePosition(position, 'manual');
@@ -1388,6 +1421,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 canSendUrgent={canManageInvites}
                 onSendMessage={sendQuickMessage}
                 onRequestStill={requestDroneStill}
+                focusRequest={droneFocus}
                 onDroneDetailChange={(open) => {
                   setDroneDetailOpen(open);
                   if (open) setSheetLevel(2);

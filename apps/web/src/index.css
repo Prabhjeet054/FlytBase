@@ -4806,7 +4806,8 @@ input:focus-visible {
     sans-serif;
 }
 
-.map-drone-layer {
+.map-drone-layer,
+.map-annotation-layer {
   position: absolute;
   z-index: 4;
   inset: 0;
@@ -4814,6 +4815,152 @@ input:focus-visible {
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+
+.map-annotation-layer {
+  z-index: 3;
+}
+
+.map-annotation-hit {
+  fill: rgba(248, 250, 252, 0.2);
+  stroke: #f8fafc;
+  stroke-width: 2;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.map-annotation-label,
+.drone-footprint-age {
+  fill: #f8fafc;
+  stroke: rgba(15, 23, 24, 0.88);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font:
+    700 11px ui-sans-serif,
+    sans-serif;
+  pointer-events: none;
+}
+
+.drone-footprint polygon,
+.drone-footprint line {
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.drone-footprint-stale polygon,
+.drone-footprint-stale line {
+  stroke-dasharray: 6 4;
+}
+
+.map-drone-pins {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+}
+
+.drone-map-pin {
+  position: absolute;
+  transform: translate(-22px, -22px);
+}
+
+.drone-map-hit {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.drone-map-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin: 8px;
+  place-items: center;
+}
+
+.drone-map-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.drone-map-readout {
+  position: absolute;
+  top: 2px;
+  left: 46px;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.drone-map-slash {
+  position: absolute;
+  top: 21px;
+  left: 10px;
+  width: 24px;
+  height: 2px;
+  background: var(--disconnected);
+  transform: rotate(-35deg);
+}
+
+.freshness-marker-delayed.drone-map-hit {
+  box-shadow: inset 0 0 0 2px var(--delayed);
+}
+
+.freshness-marker-stale.drone-map-hit,
+.freshness-marker-hollow .drone-map-icon {
+  opacity: 0.55;
+}
+
+.map-seen-popup {
+  position: absolute;
+  z-index: 6;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 24, 0.92);
+  color: #fff;
+  transform: translate(8px, 8px);
+  pointer-events: auto;
+}
+
+.map-seen-popup p {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.map-seen-popup button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+.watching-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .drone-map-marker .marker-outer {

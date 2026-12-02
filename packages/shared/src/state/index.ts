@@ -2,6 +2,7 @@ export { GapError, buildState, createInitialState, reduce } from './reducer.js';
 export {
   activeZones,
   dronesSeeingPoint,
+  footprintForDrone,
   participantsByTeam,
   pendingAcks,
   unreadFor,
@@ -11,6 +12,7 @@ export type {
   AlertsState,
   AnnotationState,
   BookmarkState,
+  DroneCameraState,
   DroneState,
   DroneStreamStateValue,
   DroneTelemetryField,

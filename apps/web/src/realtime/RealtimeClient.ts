@@ -9,6 +9,7 @@ import type {
   SocketCommandType,
   TelemetryValue,
 } from '@lir/shared';
+import { droneCameraViewSchema } from '@lir/shared';
 import { io, type ManagerOptions, type SocketOptions } from 'socket.io-client';
 import { API_BASE_URL } from '../api';
 import { CLOCK_SYNC_CONNECT_SAMPLES, CLOCK_SYNC_INTERVAL_MS, ClockSyncTracker } from './clock';
@@ -521,6 +522,8 @@ export class RealtimeClient {
         typeof raw.fields === 'object' &&
         raw.fields !== null
       ) {
+        const camera =
+          'camera' in raw ? droneCameraViewSchema.safeParse(raw.camera) : { success: false as const };
         this.store.getState().applyLiveTelemetry({
           droneId: raw.droneId,
           capturedAt: raw.capturedAt,
@@ -529,6 +532,7 @@ export class RealtimeClient {
           ...('position' in raw && typeof raw.position === 'object' && raw.position !== null
             ? { position: raw.position as { lat: number; lng: number; headingDeg?: number } }
             : {}),
+          ...(camera.success ? { camera: camera.data } : {}),
         });
       }
     });

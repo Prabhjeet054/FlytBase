@@ -2,6 +2,7 @@ import {
   GapError,
   createInitialState,
   reduce,
+  type DroneCameraView,
   type IncidentEvent,
   type IncidentState,
   type SocketCommandType,
@@ -51,6 +52,41 @@ export interface ReceivedVideoFrameState {
 }
 
 const VIDEO_FPS_WINDOW_MS = 3_000;
+const TRAIL_KEEP_MS = 120_000;
+const TRAIL_MAX_POINTS = 240;
+
+export interface DroneTrailPoint {
+  lat: number;
+  lng: number;
+  capturedAt: number;
+}
+
+function appendTrail(
+  points: DroneTrailPoint[] | undefined,
+  point: DroneTrailPoint,
+): DroneTrailPoint[] {
+  const cutoff = point.capturedAt - TRAIL_KEEP_MS;
+  const next = (points ?? []).filter((item) => item.capturedAt >= cutoff);
+  const last = next[next.length - 1];
+  if (last && last.lat === point.lat && last.lng === point.lng) {
+    next[next.length - 1] = point;
+    return next;
+  }
+  next.push(point);
+  return next.length > TRAIL_MAX_POINTS ? next.slice(next.length - TRAIL_MAX_POINTS) : next;
+}
+
+function trailFromEvent(
+  event: IncidentEvent,
+  trails: Record<string, DroneTrailPoint[]>,
+): Record<string, DroneTrailPoint[]> {
+  if (event.type !== 'position.sampled' || !('droneId' in event.payload)) return trails;
+  const { droneId, lat, lng, capturedAt } = event.payload;
+  return {
+    ...trails,
+    [droneId]: appendTrail(trails[droneId], { lat, lng, capturedAt }),
+  };
+}
 
 export interface RealtimeStoreState {
   incidentId: string | null;
@@ -65,6 +101,7 @@ export interface RealtimeStoreState {
   outbox: OutboxCommand[];
   commandStatuses: Record<string, TrackedCommand>;
   presenceMeta: Record<string, PresenceDeltaItem>;
+  droneTrails: Record<string, DroneTrailPoint[]>;
   reset: (incidentId?: string | null) => void;
   setConnectionState: (connectionState: ConnectionState, quality?: ConnectionQuality) => void;
   setNetworkMetrics: (metrics: {
@@ -86,6 +123,7 @@ export interface RealtimeStoreState {
     receivedAt: number;
     fields: Record<string, TelemetryValue>;
     position?: { lat: number; lng: number; headingDeg?: number };
+    camera?: DroneCameraView;
   }) => void;
   pausedVideoByDrone: Record<string, { message: string; canRequestStill: boolean }>;
   videoFramesByDrone: Record<string, ReceivedVideoFrameState>;
@@ -135,6 +173,7 @@ export function createRealtimeStore() {
     outbox: [],
     commandStatuses: {},
     presenceMeta: {},
+    droneTrails: {},
     pausedVideoByDrone: {},
     videoFramesByDrone: {},
 
@@ -152,6 +191,7 @@ export function createRealtimeStore() {
         outbox: [],
         commandStatuses: {},
         presenceMeta: {},
+        droneTrails: {},
         pausedVideoByDrone: {},
         videoFramesByDrone: {},
       }),
@@ -234,6 +274,7 @@ export function createRealtimeStore() {
           set({
             incidentState: next,
             lastEventAt: Date.now(),
+            droneTrails: trailFromEvent(event, get().droneTrails),
           });
         }
         return { gap: null };
@@ -249,6 +290,7 @@ export function createRealtimeStore() {
 
     applyEventsBatch: (events) => {
       let current = get().incidentState;
+      let trails = get().droneTrails;
       let changed = false;
       for (const event of events) {
         try {
@@ -256,11 +298,12 @@ export function createRealtimeStore() {
           if (next !== current) {
             current = next;
             changed = true;
+            trails = trailFromEvent(event, trails);
           }
         } catch (error) {
           if (error instanceof GapError) {
             if (changed) {
-              set({ incidentState: current, lastEventAt: Date.now() });
+              set({ incidentState: current, lastEventAt: Date.now(), droneTrails: trails });
             }
             return {
               gap: { expectedSeq: error.expectedSeq, actualSeq: error.actualSeq },
@@ -270,7 +313,7 @@ export function createRealtimeStore() {
         }
       }
       if (changed) {
-        set({ incidentState: current, lastEventAt: Date.now() });
+        set({ incidentState: current, lastEventAt: Date.now(), droneTrails: trails });
       }
       return { gap: null };
     },
@@ -337,6 +380,15 @@ export function createRealtimeStore() {
               }
             : existingDrone.position;
 
+        const nextCamera =
+          payload.camera && payload.capturedAt >= (existingDrone.camera?.capturedAt ?? 0)
+            ? {
+                ...payload.camera,
+                capturedAt: payload.capturedAt,
+                receivedAt: payload.receivedAt,
+              }
+            : existingDrone.camera;
+
         return {
           incidentState: {
             ...state.incidentState,
@@ -348,9 +400,20 @@ export function createRealtimeStore() {
                 lastTelemetryAt: Math.max(existingDrone.lastTelemetryAt, payload.capturedAt),
                 telemetry: nextTelemetry,
                 position: nextPosition,
+                camera: nextCamera,
               },
             },
           },
+          droneTrails: payload.position
+            ? {
+                ...state.droneTrails,
+                [payload.droneId]: appendTrail(state.droneTrails[payload.droneId], {
+                  lat: payload.position.lat,
+                  lng: payload.position.lng,
+                  capturedAt: payload.capturedAt,
+                }),
+              }
+            : state.droneTrails,
           lastEventAt: Date.now(),
         };
       }),

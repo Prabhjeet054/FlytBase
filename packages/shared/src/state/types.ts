@@ -9,7 +9,7 @@ import type { Message } from '../schemas/message.js';
 import type { ParticipantRole } from '../schemas/participant.js';
 import type { DeviceKind, TimestampMs, Uuid } from '../schemas/primitives.js';
 import type { Receipt } from '../schemas/receipt.js';
-import type { TelemetryValue } from '../schemas/telemetry.js';
+import type { DroneCameraView, TelemetryValue } from '../schemas/telemetry.js';
 
 export type IncidentSummaryState = Incident & {
   closedBy?: string;
@@ -54,6 +54,13 @@ export interface TeamState {
 
 export type DroneStreamStateValue = z.infer<typeof droneStreamStateSchema>;
 
+export type { DroneCameraView };
+
+export interface DroneCameraState extends DroneCameraView {
+  capturedAt: TimestampMs;
+  receivedAt: TimestampMs;
+}
+
 export interface DroneTelemetryField extends TelemetryValue {
   capturedAt: TimestampMs;
   receivedAt: TimestampMs;
@@ -78,6 +85,8 @@ export interface DroneState {
   attached: boolean;
   telemetry: Record<string, DroneTelemetryField>;
   position?: EntityPosition;
+  /** Latest camera pose. Age this with the telemetry freshness thresholds. */
+  camera?: DroneCameraState;
   streamState: DroneStreamStateValue;
   streamStateUpdatedAt?: TimestampMs;
   /** Per-stream health. The drone-level streamState is the best stream still worth showing. */

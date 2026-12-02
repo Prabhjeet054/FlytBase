@@ -1,11 +1,15 @@
-import { useEffect, useRef } from 'react';
-import type { FreshnessState } from '@lir/shared';
+import { useEffect, useRef, useState } from 'react';
+import { dronesSeeingPoint, type AnnotationState, type FreshnessState } from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { getSite, type LatLng, type SiteFeature, type SiteFeatureCollection } from '../api';
 import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
+import { serverNow, useRealtimeStore } from '../realtime';
+import { DroneMapLayer } from './DroneMapLayer';
 import { Icon } from './Icon';
 import { FreshnessMarkerVisual } from './MapMarkerVisual';
+import { seenNowLabel, type DroneMapPosition } from './droneMapModel';
+import { project, unproject } from './mapProject';
 
 const contours = [
   'M-20 112C72 79 82 183 177 164S291 81 371 128s89 88 199 36',
@@ -32,18 +36,7 @@ export interface ParticipantMapPosition {
   isLastKnown?: boolean;
 }
 
-export interface DroneMapPosition {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  capturedAt?: number;
-  receivedAt?: number;
-  sourceConnected?: boolean;
-  freshness?: FreshnessState;
-  ageMs?: number | null;
-  isLastKnown?: boolean;
-}
+export type { DroneMapPosition };
 
 interface MapCanvasProps {
   siteId?: string;
@@ -55,6 +48,7 @@ interface MapCanvasProps {
   onMapVisible?: () => void;
   participantPositions?: ParticipantMapPosition[];
   dronePositions?: DroneMapPosition[];
+  onSelectDrone?: (droneId: string) => void;
   manualPlacementEnabled?: boolean;
   onManualPosition?: (position: LatLng) => void;
 }
@@ -71,10 +65,18 @@ export default function MapCanvas({
   onMapVisible,
   participantPositions = [],
   dronePositions = [],
+  onSelectDrone,
   manualPlacementEnabled = false,
   onManualPosition,
 }: MapCanvasProps) {
   const longPressTimer = useRef<number | null>(null);
+  const [inspect, setInspect] = useState<LatLng | null>(null);
+  const incidentState = useRealtimeStore((state) => state.incidentState);
+  useFreshness('dronePosition', {
+    exists: inspect !== null,
+    capturedAt: inspect ? serverNow() : undefined,
+    receivedAt: inspect ? serverNow() : undefined,
+  });
   const siteQuery = useQuery({
     queryKey: ['site', siteId, incidentId],
     queryFn: () => getSite(siteId ?? '', incidentId, sessionToken),
@@ -87,15 +89,23 @@ export default function MapCanvas({
   }, [onMapVisible]);
   const site = siteQuery.data;
   const bounds = site?.bbox ?? fallbackBounds(location);
-  const chooseLocation = (event: MouseEvent<HTMLDivElement>) => {
-    if (!interactive || !onLocationChange) return;
+  const pointFromPointer = (event: { clientX: number; clientY: number; currentTarget: HTMLDivElement }) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
-    onLocationChange({
-      lat: bounds[3] - y * (bounds[3] - bounds[1]),
-      lng: bounds[0] + x * (bounds[2] - bounds[0]),
-    });
+    const width = rect.width || 1;
+    const height = rect.height || 1;
+    const x = Math.min(1, Math.max(0, (event.clientX - rect.left) / width));
+    const y = Math.min(1, Math.max(0, (event.clientY - rect.top) / height));
+    return unproject(x, y, bounds);
+  };
+  const chooseLocation = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[data-drone-marker], [data-map-annotation]')) return;
+    const point = pointFromPointer(event);
+    if (interactive && onLocationChange) {
+      onLocationChange(point);
+      return;
+    }
+    setInspect(point);
   };
   const chooseCenter = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.key === 'Enter' || event.key === ' ') && interactive && onLocationChange) {
@@ -276,34 +286,32 @@ export default function MapCanvas({
           })}
         </svg>
       )}
-      {dronePositions.length > 0 && (
-        <svg
-          className="map-drone-layer"
-          viewBox="0 0 540 440"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="Aircraft locations"
+      <MapAnnotations
+        annotations={Object.values(incidentState.annotations)}
+        bounds={bounds}
+        onInspect={setInspect}
+      />
+      <DroneMapLayer drones={dronePositions} bounds={bounds} onSelectDrone={onSelectDrone} />
+      {inspect && (
+        <div
+          className="map-seen-popup"
+          role="status"
+          style={{
+            left: `${(project(inspect.lng, inspect.lat, bounds)[0] / 540) * 100}%`,
+            top: `${(project(inspect.lng, inspect.lat, bounds)[1] / 440) * 100}%`,
+          }}
         >
-          {dronePositions.map((drone) => {
-            const [x, y] = project(drone.lng, drone.lat, bounds);
-            return (
-              <LiveFreshnessMarker
-                key={drone.id}
-                kind="dronePosition"
-                baseClass="drone-map-marker"
-                label={drone.name}
-                capturedAt={drone.capturedAt}
-                receivedAt={drone.receivedAt}
-                sourceConnected={drone.sourceConnected}
-                freshness={drone.freshness}
-                ageMs={drone.ageMs}
-                isLastKnown={drone.isLastKnown}
-                x={x}
-                y={y}
-              />
-            );
-          })}
-        </svg>
+          <p>{seenNowLabel(dronesSeeingPoint(incidentState, inspect.lat, inspect.lng, serverNow()))}</p>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setInspect(null);
+            }}
+          >
+            Close
+          </button>
+        </div>
       )}
       {showDemoContent && (
         <>
@@ -434,13 +442,65 @@ function fallbackBounds(location?: LatLng): SiteFeatureCollection['bbox'] {
   return [location.lng - delta, location.lat - delta, location.lng + delta, location.lat + delta];
 }
 
-function project(
-  lng: number,
-  lat: number,
-  bounds: SiteFeatureCollection['bbox'],
-): [number, number] {
-  return [
-    ((lng - bounds[0]) / (bounds[2] - bounds[0])) * 540,
-    ((bounds[3] - lat) / (bounds[3] - bounds[1])) * 440,
-  ];
+function MapAnnotations({
+  annotations,
+  bounds,
+  onInspect,
+}: {
+  annotations: AnnotationState[];
+  bounds: SiteFeatureCollection['bbox'];
+  onInspect: (point: LatLng) => void;
+}) {
+  const active = annotations.filter((annotation) => annotation.status === 'active');
+  if (active.length === 0) return null;
+  return (
+    <svg
+      className="map-annotation-layer"
+      viewBox="0 0 540 440"
+      preserveAspectRatio="none"
+      aria-label="Map annotations"
+    >
+      {active.map((annotation) => {
+        const anchor = annotationAnchor(annotation);
+        if (!anchor) return null;
+        const [x, y] = project(anchor.lng, anchor.lat, bounds);
+        return (
+          <g
+            key={annotation.id}
+            className="map-annotation"
+            data-map-annotation={annotation.id}
+            onClick={(event) => {
+              event.stopPropagation();
+              onInspect(anchor);
+            }}
+          >
+            <circle className="map-annotation-hit" cx={x} cy={y} r="16" />
+            <text className="map-annotation-label" x={x + 10} y={y - 8}>
+              {annotation.label}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function annotationAnchor(annotation: AnnotationState): LatLng | null {
+  const geometry = annotation.geometry;
+  if (geometry.type === 'Point') {
+    return { lng: geometry.coordinates[0], lat: geometry.coordinates[1] };
+  }
+  if (geometry.type === 'LineString') {
+    const mid = geometry.coordinates[Math.floor(geometry.coordinates.length / 2)];
+    return mid ? { lng: mid[0], lat: mid[1] } : null;
+  }
+  if (geometry.type === 'Polygon') {
+    const ring = geometry.coordinates[0] ?? [];
+    if (ring.length === 0) return null;
+    return {
+      lng: ring.reduce((sum, pair) => sum + pair[0], 0) / ring.length,
+      lat: ring.reduce((sum, pair) => sum + pair[1], 0) / ring.length,
+    };
+  }
+  return null;
 }

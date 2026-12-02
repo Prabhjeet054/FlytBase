@@ -279,17 +279,24 @@ export type {
   SocketCommandType,
 } from './schemas/socket.js';
 export {
+  droneCameraViewSchema,
   telemetrySchema,
   telemetrySeveritySchema,
   telemetryValueSchema,
 } from './schemas/telemetry.js';
-export type { Telemetry, TelemetrySeverity, TelemetryValue } from './schemas/telemetry.js';
+export type {
+  DroneCameraView,
+  Telemetry,
+  TelemetrySeverity,
+  TelemetryValue,
+} from './schemas/telemetry.js';
 export {
   GapError,
   activeZones,
   buildState,
   createInitialState,
   dronesSeeingPoint,
+  footprintForDrone,
   participantsByTeam,
   pendingAcks,
   reduce,
@@ -300,6 +307,7 @@ export type {
   AlertsState,
   AnnotationState,
   BookmarkState,
+  DroneCameraState,
   DroneState,
   DroneStreamStateValue,
   DroneTelemetryField,

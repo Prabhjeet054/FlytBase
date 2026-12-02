@@ -25,6 +25,7 @@ import type { EventStore } from '../events/eventStore.js';
 import { recordPosition } from '../positions/recordPosition.js';
 import { shouldAppendPositionEvent, type PositionPoint } from '../positions/thin.js';
 import { normalizeSampleTimestamps } from '../positions/timestamps.js';
+import { cameraField, cameraViewForTelemetry } from './cameraView.js';
 import { detectionAlertMessage, detectionPlace } from './detectionPlace.js';
 import { FrameArchive } from './frameArchive.js';
 import { ensureStream, nextStreamState, type StreamHealth } from './streamHealth.js';
@@ -391,11 +392,17 @@ export class CsiGateway {
       }
       if (runtime.latestTelemetry) {
         runtime.lastTelemetryLoggedAtByIncident.set(incidentId, now);
+        const camera = cameraViewForTelemetry(
+          runtime.streams,
+          runtime.latestTelemetry.position,
+          runtime.latestTelemetry.camera,
+        );
         await this.eventStore.append(incidentId, 'drone.telemetry.sampled', CSI_SYSTEM_ACTOR, now, {
           droneId,
           capturedAt: runtime.latestTelemetry.capturedAt,
           receivedAt: runtime.latestTelemetry.receivedAt,
           fields: runtime.latestTelemetry.fields,
+          ...(camera ? { camera } : {}),
         });
         await recordPosition(this.prisma, this.eventStore, {
           incidentId,
@@ -820,6 +827,7 @@ export class CsiGateway {
             capturedAt: normalized.capturedAt,
             receivedAt: normalized.receivedAt,
             fields: msg.fields,
+            ...cameraField(cameraViewForTelemetry(drone.streams, msg.position, msg.camera)),
           },
         );
       } else {
@@ -833,6 +841,7 @@ export class CsiGateway {
             lng: msg.position.lng,
             headingDeg: msg.position.headingDeg,
           },
+          ...cameraField(cameraViewForTelemetry(drone.streams, msg.position, msg.camera)),
         });
       }
 

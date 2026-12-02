@@ -1,6 +1,9 @@
+import { dronesSeeingPoint } from '@lir/shared';
 import { useEffect, useState } from 'react';
 import type { IncidentSummary } from '../api';
+import { useFreshness } from '../hooks/useFreshness';
 import { serverNow, useRealtimeStore } from '../realtime';
+import { droneOrdinalName, watchingAreaLabel } from './droneMapModel';
 import { FreshnessLegend } from './FreshnessLegend';
 
 function formatElapsed(milliseconds: number): string {
@@ -15,10 +18,12 @@ export function IncidentStatusBar({
   incident,
   serverTime,
   compact = false,
+  selfParticipantId,
 }: {
   incident: IncidentSummary;
   serverTime: number;
   compact?: boolean;
+  selfParticipantId?: string;
 }) {
   const clockOffsetMs = useRealtimeStore((state) => state.clockOffsetMs);
   const [serverOffset, setServerOffset] = useState(() => serverTime - Date.now());
@@ -56,6 +61,29 @@ export function IncidentStatusBar({
         {elapsed}
       </time>
       <FreshnessLegend />
+      <WatchingChip selfParticipantId={selfParticipantId} />
     </div>
   );
+}
+
+function WatchingChip({ selfParticipantId }: { selfParticipantId?: string }) {
+  useFreshness('dronePosition', {
+    exists: Boolean(selfParticipantId),
+    capturedAt: selfParticipantId ? serverNow() : undefined,
+    receivedAt: selfParticipantId ? serverNow() : undefined,
+  });
+  const incidentState = useRealtimeStore((state) => state.incidentState);
+  const position = selfParticipantId
+    ? incidentState.participants[selfParticipantId]?.position
+    : undefined;
+  if (!position) return null;
+  const watching = dronesSeeingPoint(incidentState, position.lat, position.lng, serverNow());
+  const attachedIds = Object.values(incidentState.drones)
+    .filter((drone) => drone.attached)
+    .map((drone) => drone.id);
+  const label = watchingAreaLabel(
+    watching.map((drone) => ({ name: droneOrdinalName(drone.id, attachedIds) })),
+  );
+  if (!label) return null;
+  return <span className="watching-chip">{label}</span>;
 }

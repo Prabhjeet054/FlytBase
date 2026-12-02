@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { Priority, priorityOf, type IncidentEvent, type TelemetryValue } from '@lir/shared';
+import {
+  Priority,
+  priorityOf,
+  type DroneCameraView,
+  type IncidentEvent,
+  type TelemetryValue,
+} from '@lir/shared';
 import { droneStreamRoom } from './rooms.js';
 
 export const SCHEDULER_TICK_MS = 50;
@@ -56,6 +62,7 @@ export interface LiveTelemetryPayload {
   receivedAt: number;
   fields: Record<string, TelemetryValue>;
   position?: { lat: number; lng: number; headingDeg?: number };
+  camera?: DroneCameraView;
 }
 
 export interface SchedulableSocketLike {

@@ -63,6 +63,34 @@ describe('camera footprint', () => {
     expect(mid!.y).toBeCloseTo(HEIGHT / 2, 1);
   });
 
+  it('draws a ~168 m nadir rectangle and a trapezoid ahead of an oblique heading', () => {
+    const widthM = 2 * 100 * Math.tan((40 * Math.PI) / 180);
+    const nadir = cameraFootprint(pose({ fovHDeg: 80, fovVDeg: 60, gimbalPitchDeg: -90 }), ORIGIN);
+    expect(nadir).not.toBeNull();
+    const nadirEnu = nadir!.map((corner) => toEnu(ORIGIN, corner));
+    const xs = nadirEnu.map((point) => point.x);
+    const ys = nadirEnu.map((point) => point.y);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(widthM, 0);
+    expect(Math.abs(xs.reduce((sum, value) => sum + value, 0) / xs.length)).toBeLessThan(1);
+    expect(Math.abs(ys.reduce((sum, value) => sum + value, 0) / ys.length)).toBeLessThan(1);
+    expect(Math.abs(nadirEnu[0]!.x - nadirEnu[1]!.x)).toBeCloseTo(
+      Math.abs(nadirEnu[3]!.x - nadirEnu[2]!.x),
+      0,
+    );
+
+    const oblique = cameraFootprint(
+      pose({ fovHDeg: 80, fovVDeg: 60, gimbalPitchDeg: -45, headingDeg: 0 }),
+      ORIGIN,
+    );
+    expect(oblique).not.toBeNull();
+    const ahead = oblique!.map((corner) => toEnu(ORIGIN, corner));
+    expect(ahead.every((point) => point.y > 10)).toBe(true);
+    const byNorth = [...ahead].sort((left, right) => left.y - right.y);
+    const nearWidth = Math.abs(byNorth[1]!.x - byNorth[0]!.x);
+    const farWidth = Math.abs(byNorth[3]!.x - byNorth[2]!.x);
+    expect(farWidth).toBeGreaterThan(nearWidth * 1.4);
+  });
+
   it('halves the ground footprint when zoom doubles', () => {
     const wide = cameraGroundFootprint(pose(), ORIGIN)!;
     const tight = cameraGroundFootprint(pose({ zoom: 2 }), ORIGIN)!;

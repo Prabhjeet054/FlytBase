@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { attachIncidentDrone, detachIncidentDrone, getSite, type IncidentDrone } from '../api';
 import { useRealtimeStore } from '../realtime';
@@ -17,6 +17,7 @@ export function DronesPanel({
   canManageDrones = false,
   onRequestStill,
   onDetailChange,
+  focusRequest,
 }: {
   drones: IncidentDrone[];
   incidentId?: string;
@@ -27,6 +28,7 @@ export function DronesPanel({
   canManageDrones?: boolean;
   onRequestStill?: (droneId: string) => void;
   onDetailChange?: (open: boolean) => void;
+  focusRequest?: { droneId: string; token: number } | null;
 }) {
   const [manageOpen, setManageOpen] = useState(false);
   const [busyDroneId, setBusyDroneId] = useState<string | null>(null);
@@ -47,6 +49,20 @@ export function DronesPanel({
   const merged = mergeDrones(drones, realtimeDrones);
   const droneList = Array.from(merged.values());
   const selected = selectedId ? merged.get(selectedId) : undefined;
+  const openedFocus = useRef<number | null>(null);
+  const focusReady = Boolean(focusRequest && merged.has(focusRequest.droneId));
+
+  useEffect(() => {
+    if (!focusRequest || !focusReady) return;
+    if (openedFocus.current === focusRequest.token) return;
+    openedFocus.current = focusRequest.token;
+    setSelectedId(focusRequest.droneId);
+    setPins((current) => ({
+      ...current,
+      [focusRequest.droneId]: current[focusRequest.droneId] ?? readPinnedFields(focusRequest.droneId),
+    }));
+    onDetailChange?.(true);
+  }, [focusRequest, focusReady, onDetailChange]);
 
   function openDetail(droneId: string) {
     setSelectedId(droneId);

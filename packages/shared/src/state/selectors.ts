@@ -1,6 +1,9 @@
+import { cameraFootprint } from '../geo/footprint.js';
+import { computeFreshness } from '../freshness/computeFreshness.js';
 import { haversineMeters, pointInPolygon } from '../geo.js';
+import type { PolygonGeometry } from '../schemas/geometry.js';
 import type { Message } from '../schemas/message.js';
-import type { Uuid } from '../schemas/primitives.js';
+import type { LatLng, Uuid } from '../schemas/primitives.js';
 import type { AnnotationState, DroneState, IncidentState, ParticipantState } from './types.js';
 
 function annotationContainsPoint(annotation: AnnotationState, lat: number, lng: number): boolean {
@@ -71,11 +74,54 @@ export function participantsByTeam(state: IncidentState): Record<string, Partici
   return grouped;
 }
 
-export function dronesSeeingPoint(state: IncidentState, lat: number, lng: number): DroneState[] {
-  void state;
-  void lat;
-  void lng;
-  return [];
+export function footprintForDrone(drone: DroneState): LatLng[] | null {
+  if (!drone.position || !drone.camera || drone.camera.altM <= 0) return null;
+  return cameraFootprint({
+    lat: drone.position.lat,
+    lng: drone.position.lng,
+    altM: drone.camera.altM,
+    headingDeg: drone.position.headingDeg ?? drone.camera.headingDeg,
+    gimbalPitchDeg: drone.camera.gimbalPitchDeg,
+    gimbalYawDeg: drone.camera.gimbalYawDeg,
+    fovHDeg: drone.camera.fovHDeg,
+    fovVDeg: drone.camera.fovVDeg,
+    zoom: drone.camera.zoom,
+  });
+}
+
+function footprintPolygon(corners: readonly LatLng[]): PolygonGeometry {
+  const ring = corners.map((corner) => [corner.lng, corner.lat] as [number, number]);
+  const first = ring[0];
+  if (first) ring.push(first);
+  return { type: 'Polygon', coordinates: [ring] };
+}
+
+function cameraIsCurrent(drone: DroneState, now: number): boolean {
+  const sample = drone.camera ?? drone.position;
+  const freshness = computeFreshness({
+    kind: 'droneTelemetry',
+    capturedAt: sample?.capturedAt,
+    receivedAt: sample?.receivedAt,
+    now,
+    sourceConnected: drone.attached && drone.status !== 'disconnected' && drone.status !== 'offline',
+    exists: Boolean(drone.camera && drone.position && drone.attached),
+  });
+  return freshness.state === 'live' || freshness.state === 'delayed';
+}
+
+/** Drones whose live or delayed camera footprint contains the point. */
+export function dronesSeeingPoint(
+  state: IncidentState,
+  lat: number,
+  lng: number,
+  now: number = Date.now(),
+): DroneState[] {
+  return Object.values(state.drones).filter((drone) => {
+    if (!cameraIsCurrent(drone, now)) return false;
+    const corners = footprintForDrone(drone);
+    if (!corners) return false;
+    return pointInPolygon({ lat, lng }, footprintPolygon(corners));
+  });
 }
 
 export function unreadFor(state: IncidentState, participantId: Uuid): Message[] {
