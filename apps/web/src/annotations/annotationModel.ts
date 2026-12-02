@@ -1,4 +1,9 @@
-import type { AnnotationCategory, AnnotationState } from '@lir/shared';
+import {
+  SECTOR_STATUS_LABELS,
+  sectorStatus,
+  type AnnotationCategory,
+  type AnnotationState,
+} from '@lir/shared';
 import type { MapFeature } from '../map/featureDiff';
 
 export interface CategoryStyle {
@@ -54,7 +59,28 @@ export const SEVERITY_LABELS: Record<Severity, string> = {
 };
 
 function displayLabel(annotation: AnnotationState): string {
+  if (annotation.category === 'search_sector') {
+    const status = SECTOR_STATUS_LABELS[sectorStatus(annotation)];
+    return `${annotation.callsign ?? 'Sector'} · ${annotation.assignedTeam ?? 'Unassigned'} · ${status}`;
+  }
   return annotation.callsign ? `${annotation.callsign} · ${annotation.label}` : annotation.label;
+}
+
+/** Search sectors take their team's colour; everything else its category colour. */
+function annotationColor(annotation: AnnotationState): string {
+  if (annotation.style?.color) return annotation.style.color;
+  if (annotation.category === 'search_sector' && annotation.assignedTeam) {
+    return teamColor(annotation.assignedTeam);
+  }
+  return CATEGORY_STYLES[annotation.category].color;
+}
+
+/** Stable colour per team name. */
+export function teamColor(team: string): string {
+  const palette = ['#3b82f6', '#a855f7', '#14b8a6', '#f59e0b', '#ec4899', '#84cc16', '#06b6d4', '#f97316'];
+  let hash = 0;
+  for (const char of team) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return palette[hash % palette.length]!;
 }
 
 function baseProperties(annotation: AnnotationState): Record<string, string | number> {
@@ -62,7 +88,7 @@ function baseProperties(annotation: AnnotationState): Record<string, string | nu
     annotationId: annotation.id,
     callsign: annotation.callsign ?? '',
     category: annotation.category,
-    color: annotation.style?.color ?? CATEGORY_STYLES[annotation.category].color,
+    color: annotationColor(annotation),
     label: displayLabel(annotation),
     glyph: CATEGORY_STYLES[annotation.category].glyph,
     severity: annotation.severity ?? 'info',

@@ -3,11 +3,13 @@ import {
   CATEGORY_EDITORS,
   canCreateCategory,
   canEditAnnotation,
+  findSectorOverlap,
   nextCallsign,
   validateAnnotationGeometry,
   type Annotation,
   type AnnotationState,
   type ParticipantRole,
+  type SectorOverlap,
 } from '@lir/shared';
 import type { z } from 'zod';
 import type { annotationSubmitCommandPayloadSchema } from '@lir/shared';
@@ -19,6 +21,8 @@ export class AnnotationRejected extends Error {
   constructor(
     readonly code: 'forbidden' | 'not_found' | 'invalid_payload' | 'conflict',
     message: string,
+    /** For overlapping search sectors: the ground two sectors would share. */
+    readonly overlap?: SectorOverlap,
   ) {
     super(message);
     this.name = 'AnnotationRejected';
@@ -70,6 +74,20 @@ export function buildAnnotationEvent(input: {
   if (!check.ok) throw new AnnotationRejected('invalid_payload', check.reason);
   if (payload.category === 'no_go' && payload.kind === 'line' && !payload.forbiddenSide) {
     throw new AnnotationRejected('invalid_payload', 'Choose which side of the line is forbidden.');
+  }
+  if (payload.category === 'search_sector' && payload.geometry.type === 'Polygon') {
+    const overlap = findSectorOverlap(
+      payload.geometry.coordinates[0] ?? [],
+      Object.values(annotations),
+      supersedesId,
+    );
+    if (overlap) {
+      throw new AnnotationRejected(
+        'conflict',
+        `This sector overlaps ${overlap.callsign ?? 'another sector'} by ${Math.round(overlap.areaM2)} m². Sectors cannot overlap.`,
+        overlap,
+      );
+    }
   }
 
   const { id, ...rest } = payload;

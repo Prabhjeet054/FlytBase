@@ -44,6 +44,13 @@ Technical decisions worth remembering.
 - **Alternatives:** A weather service. Requiring a drone with a wind sensor. A plume model.
 - **Reason:** Many incidents have neither a weather feed nor a drone that reports wind, and a commander can read a windsock. A simple cone is easy to explain and errs on the side of keeping staging out of the smoke; it is drawn translucent and labelled as an estimate.
 
+### 2026-12-03 — Search coverage is computed on the server from raw samples
+
+- **Date:** 2026-12-03
+- **Decision:** `GET /api/incidents/:id/sectors/coverage` computes each active sector's coverage from every stored `PositionSample` of the sector's assigned team: tracks are split where a phone jumped (>150 m) or went quiet (>2 min), and a sector cell counts as covered when it lies within 10 m of a track. Cells are about 1/2,500 of the sector, so cost does not grow with sector size. Clients poll it every 10 s while sectors exist. Sector geometry is split and checked for overlap with `polygon-clipping`; equal-area cuts are found by bisection, and a save that overlaps another active sector by more than 1 m² is refused with the overlap geometry. Status and team assignment are new sector versions.
+- **Alternatives:** Computing coverage in each browser from the event stream. A spatial database (PostGIS) buffer union. Storing coverage as events.
+- **Reason:** Browsers keep only five minutes of trail and position events are thinned, so client-side coverage would drop after a reload and differ between viewers. One server computation from the complete samples gives everyone the same number. A cell grid is exact enough for "32% covered" and needs no new database extension.
+
 ## Template
 
 Copy this block for each entry.

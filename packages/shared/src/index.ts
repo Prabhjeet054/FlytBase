@@ -165,6 +165,27 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  COVERAGE_BUFFER_M,
+  OVERLAP_TOLERANCE_M2,
+  SECTOR_STATUSES,
+  SECTOR_STATUS_LABELS,
+  findSectorOverlap,
+  multiPolygonAreaM2,
+  sectorAt,
+  sectorCoverage,
+  sectorStatus,
+  sortSectorBoard,
+  splitSearchArea,
+  trackSegments,
+} from './annotations/sectors.js';
+export type {
+  SectorBoardRow,
+  SectorCoverage,
+  SectorOverlap,
+  SectorStatus,
+  TrackPoint,
+} from './annotations/sectors.js';
+export {
   ringSelfIntersects,
   segmentsIntersect,
   validateAnnotationGeometry,

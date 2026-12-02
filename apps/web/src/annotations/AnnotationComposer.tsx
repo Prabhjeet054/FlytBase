@@ -30,6 +30,9 @@ export interface AnnotationDraft {
   assignedTeam?: string;
   supersedesId?: string;
   forbiddenSide?: 'left' | 'right';
+  sectorStatus?: 'unassigned' | 'assigned' | 'searching' | 'cleared' | 'needs_re_search';
+  /** Split a drawn search area into this many sectors before saving. */
+  split?: { count: number; mode: 'grid' | 'strips' };
 }
 
 const TOOLS: readonly DrawTool[] = ['point', 'line', 'polygon', 'circle', 'feature'];
@@ -88,6 +91,10 @@ export function AnnotationComposer({
     base?.forbiddenSide ?? null,
   );
   const needsSide = category === 'no_go' && drawn?.kind === 'line';
+  const [splitCount, setSplitCount] = useState('1');
+  const [splitMode, setSplitMode] = useState<'grid' | 'strips'>('grid');
+  const canSplit = category === 'search_sector' && drawn?.kind === 'polygon' && !base;
+  const split = canSplit && Number(splitCount) > 1 ? { count: Math.min(48, Math.floor(Number(splitCount))), mode: splitMode } : null;
   const stagingPoint =
     category === 'staging' && drawn?.geometry.type === 'Point'
       ? { lng: drawn.geometry.coordinates[0] ?? 0, lat: drawn.geometry.coordinates[1] ?? 0 }
@@ -168,6 +175,7 @@ export function AnnotationComposer({
           ...(category === 'search_sector' && team ? { assignedTeam: team } : {}),
           ...(base ? { supersedesId: base.id } : {}),
           ...(needsSide && forbiddenSide ? { forbiddenSide } : {}),
+          ...(split ? { split } : {}),
         });
       }}
     >
@@ -281,6 +289,32 @@ export function AnnotationComposer({
           >
             Right side ▶
           </button>
+        </fieldset>
+      )}
+      {canSplit && (
+        <fieldset className="annotation-severity" data-sector-split>
+          <legend>Split into sectors</legend>
+          <label className="annotation-field split-count">
+            <span>How many</span>
+            <input
+              id="sector-split-count"
+              inputMode="numeric"
+              value={splitCount}
+              onChange={(event) => setSplitCount(event.target.value.replace(/[^0-9]/g, ''))}
+            />
+          </label>
+          {(['grid', 'strips'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className="filter-chip"
+              aria-pressed={splitMode === mode}
+              data-split-mode={mode}
+              onClick={() => setSplitMode(mode)}
+            >
+              {mode === 'grid' ? 'Grid' : 'Strips'}
+            </button>
+          ))}
         </fieldset>
       )}
       {category === 'search_sector' && (

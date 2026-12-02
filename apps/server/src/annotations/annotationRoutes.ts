@@ -6,6 +6,7 @@ import { requireIncidentSession } from '../auth/incidentSession.js';
 import { EventRejected } from '../events/errors.js';
 import type { EventStore } from '../events/eventStore.js';
 import type { IncidentProjectionManager } from '../realtime/projections.js';
+import { computeSectorCoverage } from './sectorCoverage.js';
 import {
   AnnotationRejected,
   buildAnnotationEvent,
@@ -61,13 +62,30 @@ export function registerAnnotationRoutes(
         return reply.code(201).send({ annotation: built.payload, seq: event.seq });
       } catch (error) {
         if (error instanceof AnnotationRejected) {
-          return reply.code(STATUS_BY_CODE[error.code]).send({ message: error.message, code: error.code });
+          return reply.code(STATUS_BY_CODE[error.code]).send({
+            message: error.message,
+            code: error.overlap ? 'overlap' : error.code,
+            ...(error.overlap ? { overlap: error.overlap } : {}),
+          });
         }
         if (error instanceof EventRejected) {
           return reply.code(409).send({ message: error.message });
         }
         throw error;
       }
+    },
+  });
+
+  // Search coverage per sector, from the assigned team's full position history.
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/sectors/coverage', {
+    preHandler: requireIncidentSession('id', prisma),
+    handler: async (request, reply) => {
+      if (!request.incidentSession) {
+        return reply.code(401).send({ message: 'Incident session required.' });
+      }
+      const { id } = request.params;
+      const projection = await projections.getOrLoad(id);
+      return { sectors: await computeSectorCoverage(prisma, id, projection), serverTime: Date.now() };
     },
   });
 

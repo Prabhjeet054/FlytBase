@@ -44,6 +44,10 @@ const annotationObjectSchema = z.object({
   structureRef: z.string().min(1).max(80).optional(),
   /** For a no-go line: which side of its drawn direction nobody may cross to. */
   forbiddenSide: z.enum(['left', 'right']).optional(),
+  /** Search sector progress (FR §6.2 "Search here next"). */
+  sectorStatus: z
+    .enum(['unassigned', 'assigned', 'searching', 'cleared', 'needs_re_search'])
+    .optional(),
   version: z.number().int().positive(),
   supersedesId: uuidSchema.optional(),
   status: annotationStatusSchema,

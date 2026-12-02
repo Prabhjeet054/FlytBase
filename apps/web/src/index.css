@@ -6205,3 +6205,68 @@ polyline.zone-mini-new {
   gap: 6px;
   margin: 8px 0;
 }
+
+/* Prompt 32 — search sectors */
+.map-sectors-button {
+  position: absolute;
+  z-index: 8;
+  right: 262px;
+  bottom: 24px;
+  min-height: 44px;
+}
+
+.sector-board table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.sector-board th,
+.sector-board td {
+  padding: 6px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.sector-board tr[data-unvisited='true'] td {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.sector-board tbody tr {
+  cursor: pointer;
+}
+
+.team-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+
+.sector-assign {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.split-count input {
+  width: 72px;
+}
+
+.sector-chip {
+  padding: 3px 10px;
+  font-size: 13px;
+  border: 1px solid #3b82f6;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.15);
+}
+
+.sector-nudge {
+  padding: 4px 10px;
+  color: #1c1917;
+  font-weight: 700;
+  border-radius: 8px;
+  background: #fbbf24;
+}

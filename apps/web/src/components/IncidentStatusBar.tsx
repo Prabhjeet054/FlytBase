@@ -6,6 +6,7 @@ import { serverNow, useRealtimeStore } from '../realtime';
 import { droneOrdinalName, watchingAreaLabel } from './droneMapModel';
 import { FreshnessLegend } from './FreshnessLegend';
 import { StagingShortcut } from '../annotations/StagingShortcut';
+import { SectorChip } from '../annotations/SectorTools';
 
 function formatElapsed(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
@@ -70,6 +71,7 @@ export function IncidentStatusBar({
       )}
       <WatchingChip selfParticipantId={selfParticipantId} />
       <StagingShortcut selfParticipantId={selfParticipantId} />
+      <SectorChip incidentId={incident.id} selfParticipantId={selfParticipantId} />
     </div>
   );
 }

@@ -9,6 +9,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The parsed error body, for errors that carry more than a message. */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -165,13 +167,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     let message = `Request failed (${response.status}).`;
+    let parsed: unknown;
     try {
       const body = (await response.json()) as ApiErrorBody;
+      parsed = body;
       if (body.message) message = body.message;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, parsed);
   }
   return (await response.json()) as T;
 }
@@ -580,6 +584,24 @@ export function createAnnotation(
       headers: { authorization: `Bearer ${sessionToken}` },
       body: JSON.stringify(annotation),
     },
+  );
+}
+
+export interface SectorCoverageRow {
+  annotationId: string;
+  callsign: string;
+  label: string;
+  team: string | null;
+  status: 'unassigned' | 'assigned' | 'searching' | 'cleared' | 'needs_re_search';
+  coverage: number;
+  lastUpdate: number;
+  coveredCells: Array<[number, number]>;
+}
+
+export function getSectorCoverage(incidentId: string, sessionToken: string) {
+  return request<{ sectors: SectorCoverageRow[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/sectors/coverage`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
   );
 }
 

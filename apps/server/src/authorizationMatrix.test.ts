@@ -67,6 +67,7 @@ const routeContracts: RouteContract[] = [
   { method: 'POST', url: '/api/incidents/:id/annotations' },
   { method: 'DELETE', url: '/api/incidents/:id/annotations/:annotationId' },
   { method: 'POST', url: '/api/incidents/:id/wind', ownerOnly: true },
+  { method: 'GET', url: '/api/incidents/:id/sectors/coverage' },
   { method: 'POST', url: '/api/incidents/:id/snapshots' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
 ];

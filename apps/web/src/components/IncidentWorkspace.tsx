@@ -1416,9 +1416,17 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                   );
                   return { ok: true as const };
                 } catch (error) {
+                  const overlap =
+                    error instanceof ApiError &&
+                    typeof error.body === 'object' &&
+                    error.body !== null &&
+                    'overlap' in error.body
+                      ? (error.body as { overlap: { overlap: number[][][][] } }).overlap.overlap
+                      : undefined;
                   return {
                     ok: false as const,
                     message: error instanceof Error ? error.message : 'Could not save to the map.',
+                    ...(overlap ? { overlap } : {}),
                   };
                 }
               }}

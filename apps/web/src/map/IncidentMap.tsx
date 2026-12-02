@@ -5,6 +5,7 @@ import {
   currentWind,
   dronesSeeingPoint,
   hotspotsOutsideArea,
+  splitSearchArea,
   isVersionedCategory,
   zoneVersions,
   type AnnotationState,
@@ -40,6 +41,8 @@ import { annotationPoint, siteFeatureRing } from '../annotations/annotationModel
 import { TOOL_FOR_KIND, type DrawResult, type DrawTool } from '../annotations/drawTypes';
 import { zoneReceiptRows } from '../annotations/ZoneChangeBanner';
 import { HotspotSuggestionCard, WindControl } from '../annotations/IncidentAreaTools';
+import { SectorAssignForm, SectorBoard, useSectorCoverage } from '../annotations/SectorTools';
+import type { MapFeature } from './featureDiff';
 import { AnnotationDrawer } from '../annotations/terraDraw';
 import { Icon } from '../components/Icon';
 import { PersonCard } from './PersonCard';
@@ -62,7 +65,9 @@ const ANNOTATION_LAYERS = [
 ];
 const SITE_LAYERS = ['site-fill', 'site-line'];
 
-export type AnnotationSubmitResult = { ok: true } | { ok: false; message: string };
+export type AnnotationSubmitResult =
+  | { ok: true }
+  | { ok: false; message: string; overlap?: number[][][][] };
 
 export interface IncidentMapProps {
   siteId?: string;
@@ -143,6 +148,9 @@ export default function IncidentMap(props: IncidentMapProps) {
   const [editingBase, setEditingBase] = useState<AnnotationState | null>(null);
   const [dismissedHotspots, setDismissedHotspots] = useState<ReadonlySet<string>>(() => new Set());
   const [hotspotBusy, setHotspotBusy] = useState(false);
+  const [overlap, setOverlap] = useState<number[][][][] | null>(null);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const coverage = useSectorCoverage(props.incidentId, props.sessionToken);
   const siteQuery = useQuery({
     queryKey: ['site', props.siteId, props.incidentId],
     queryFn: () => getSite(props.siteId ?? '', props.incidentId, props.sessionToken),
@@ -204,6 +212,7 @@ export default function IncidentMap(props: IncidentMapProps) {
     drawCancel.current = null;
     setComposerOpen(false);
     setEditingBase(null);
+    setOverlap(null);
     setDrawTool(null);
     setDrawn(null);
     setAnnotationError(null);
@@ -235,10 +244,24 @@ export default function IncidentMap(props: IncidentMapProps) {
     if (!props.onSubmitAnnotation) return;
     setAnnotationBusy(true);
     setAnnotationError(null);
+    setOverlap(null);
     try {
-      const result = await props.onSubmitAnnotation(draft);
-      if (result.ok) closeComposer();
-      else setAnnotationError(result.message);
+      const { split, ...single } = draft;
+      const drafts =
+        split && draft.geometry.type === 'Polygon'
+          ? splitSearchArea(draft.geometry.coordinates[0] ?? [], split.count, split.mode).map(
+              (ring) => ({ ...single, geometry: { type: 'Polygon' as const, coordinates: [ring] } }),
+            )
+          : [single];
+      for (const item of drafts) {
+        const result = await props.onSubmitAnnotation(item);
+        if (!result.ok) {
+          setAnnotationError(result.message);
+          if (result.overlap) setOverlap(result.overlap);
+          return;
+        }
+      }
+      closeComposer();
     } finally {
       setAnnotationBusy(false);
     }
@@ -364,6 +387,51 @@ export default function IncidentMap(props: IncidentMapProps) {
     props,
     ready,
   ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const cells: MapFeature[] = coverage.flatMap((row) =>
+      row.coveredCells.map(([lng, lat], index) => ({
+        id: `cell:${row.annotationId}:${index}`,
+        geometry: { type: 'Point' as const, coordinates: [lng, lat] },
+        properties: { sector: row.callsign },
+      })),
+    );
+    map.sync('coverage', cells);
+    const unvisited: MapFeature[] = coverage
+      .filter((row) => row.coverage === 0)
+      .flatMap((row) => {
+        const sector = incident.annotations[row.annotationId];
+        if (!sector || sector.geometry.type !== 'Polygon') return [];
+        return [
+          {
+            id: `unvisited:${row.annotationId}`,
+            geometry: {
+              type: 'LineString' as const,
+              coordinates: (sector.geometry.coordinates[0] ?? []).map(
+                (position) => [position[0] ?? 0, position[1] ?? 0] as [number, number],
+              ),
+            },
+            properties: { sector: row.callsign },
+          },
+        ];
+      });
+    map.sync('sector-unvisited', unvisited);
+    map.sync(
+      'sector-overlap',
+      (overlap ?? []).map((polygon, index) => ({
+        id: `overlap:${index}`,
+        geometry: {
+          type: 'Polygon' as const,
+          coordinates: polygon.map((ring) =>
+            ring.map((position) => [position[0] ?? 0, position[1] ?? 0] as [number, number]),
+          ),
+        },
+        properties: {},
+      })),
+    );
+  }, [coverage, incident.annotations, overlap, ready]);
 
   useEffect(() => {
     if (!pick || !ready) return;
@@ -579,6 +647,30 @@ export default function IncidentMap(props: IncidentMapProps) {
         />
       )}
       {isCommand && props.onSetWind && !composerOpen && <WindControl onSet={props.onSetWind} />}
+      {isCommand && coverage.length > 0 && !composerOpen && !boardOpen && (
+        <button
+          type="button"
+          className="map-sectors-button button button-secondary"
+          onClick={() => setBoardOpen(true)}
+        >
+          Sectors
+        </button>
+      )}
+      {boardOpen && !composerOpen && (
+        <SectorBoard
+          rows={coverage}
+          onClose={() => setBoardOpen(false)}
+          onSelect={(annotationId) => {
+            const sector = incident.annotations[annotationId];
+            setBoardOpen(false);
+            setSelectedAnnotationId(annotationId);
+            if (sector) {
+              const point = annotationPoint(sector);
+              mapRef.current?.flyTo(point.lng, point.lat, 17);
+            }
+          }}
+        />
+      )}
       {composerOpen && (
         <AnnotationComposer
           role={viewerRole}
@@ -625,7 +717,31 @@ export default function IncidentMap(props: IncidentMapProps) {
           }
           onAskDrone={() => props.onAskDroneLook?.(annotationPoint(selectedAnnotation))}
           onClose={() => setSelectedAnnotationId(null)}
-        />
+        >
+          {isCommand && selectedAnnotation.category === 'search_sector' && selectedAnnotation.status === 'active' && (
+            <SectorAssignForm
+              key={selectedAnnotation.id}
+              sector={selectedAnnotation}
+              teams={props.teams ?? []}
+              onSave={async ({ team, status }) => {
+                if (!props.onSubmitAnnotation) return;
+                const sector = selectedAnnotation;
+                const result = await props.onSubmitAnnotation({
+                  kind: sector.kind,
+                  category: sector.category,
+                  label: sector.label,
+                  geometry: sector.geometry,
+                  ...(sector.style ? { style: sector.style } : {}),
+                  severity: sector.severity ?? 'info',
+                  supersedesId: sector.id,
+                  ...(team ? { assignedTeam: team } : {}),
+                  sectorStatus: status,
+                });
+                if (result.ok) setSelectedAnnotationId(null);
+              }}
+            />
+          )}
+        </AnnotationCard>
       )}
       <PeopleFilterBar
         people={allPeople}

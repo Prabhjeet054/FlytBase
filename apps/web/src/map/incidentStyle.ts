@@ -26,7 +26,18 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   previousBoundaries: ['previous-zone-line', 'previous-zone-labels'],
   drones: [],
   cameras: ['camera-fill', 'camera-line'],
-  zones: ['zone-fill', 'zone-line', 'zone-labels', 'plume-fill', 'wind-arrow', 'wind-label'],
+  zones: [
+    'zone-fill',
+    'zone-line',
+    'zone-labels',
+    'plume-fill',
+    'wind-arrow',
+    'wind-label',
+    'coverage-cells',
+    'sector-unvisited',
+    'sector-overlap-fill',
+    'sector-overlap-line',
+  ],
   pins: ['pin-circles', 'pin-glyphs', 'pin-labels'],
   media: ['media-circles'],
   trails: ['trail-lines'],
@@ -69,6 +80,9 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     'previous-zone-labels',
     'plume',
     'wind',
+    'coverage',
+    'sector-unvisited',
+    'sector-overlap',
     'zones',
     'zone-labels',
     'pins',
@@ -422,6 +436,34 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
       'text-allow-overlap': false,
     },
     paint: halo,
+  });
+  map.addLayer({
+    id: 'coverage-cells',
+    type: 'circle',
+    source: 'coverage',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 1.5, 19, 6],
+      'circle-color': '#22c55e',
+      'circle-opacity': 0.35,
+    },
+  });
+  map.addLayer({
+    id: 'sector-unvisited',
+    type: 'line',
+    source: 'sector-unvisited',
+    paint: { 'line-color': '#fbbf24', 'line-width': 4, 'line-dasharray': [1, 1] },
+  });
+  map.addLayer({
+    id: 'sector-overlap-fill',
+    type: 'fill',
+    source: 'sector-overlap',
+    paint: { 'fill-color': '#ef4444', 'fill-opacity': 0.55 },
+  });
+  map.addLayer({
+    id: 'sector-overlap-line',
+    type: 'line',
+    source: 'sector-overlap',
+    paint: { 'line-color': '#fecaca', 'line-width': 2 },
   });
   map.addLayer({
     id: 'wind-arrow',

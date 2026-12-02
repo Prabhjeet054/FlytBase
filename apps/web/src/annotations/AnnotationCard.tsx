@@ -1,4 +1,5 @@
 import { areaGrowth, formatAgeWords, type AnnotationState } from '@lir/shared';
+import type { ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { clockTime, compassPoint, formatDistance } from '../map/peopleModel';
 import { distanceAndBearing } from '../map/peopleModel';
@@ -20,7 +21,9 @@ export function AnnotationCard({
   onClose,
   receipts,
   versions = [],
+  children,
 }: {
+  children?: ReactNode;
   /** Every version of this annotation, oldest first. */
   versions?: readonly AnnotationState[];
   /** Command's view of who has confirmed a no-go change. */
@@ -114,6 +117,7 @@ export function AnnotationCard({
           </button>
         )}
       </div>
+      {children}
       {versions.length > 1 && (
         <section className="version-history" aria-label="Version history">
           <strong>History</strong>
