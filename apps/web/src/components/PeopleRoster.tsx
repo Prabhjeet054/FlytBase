@@ -196,6 +196,9 @@ function RosterParticipantRow({
       </span>
       <FreshnessBadge
         state={isLeft ? 'disconnected' : presenceFreshness.state}
+        ageMs={isLeft ? null : presenceFreshness.ageMs}
+        compact
+        reason={isLeft ? 'left the incident' : presenceFreshness.reason}
         title={isLeft ? 'Participant left the incident' : presenceFreshness.label}
       />
       {(participant.isSelf || canEdit) && (

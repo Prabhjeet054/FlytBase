@@ -16,11 +16,15 @@ export async function waitForFreshnessState(
   timeout = 5_000,
 ): Promise<void> {
   await expect(element).toBeVisible({ timeout });
-  await expect(element).toHaveAttribute('aria-label', `Data freshness: ${freshnessLabels[state]}`, {
-    timeout,
-  });
+  await expect(element).toHaveAttribute(
+    'aria-label',
+    new RegExp(`^Data freshness: ${freshnessLabels[state]}`),
+    {
+      timeout,
+    },
+  );
   await expect(element).toContainText(
-    state === 'unavailable' ? '— Unavailable' : freshnessLabels[state],
+    state === 'unavailable' ? 'not available' : freshnessLabels[state],
     { timeout },
   );
 }

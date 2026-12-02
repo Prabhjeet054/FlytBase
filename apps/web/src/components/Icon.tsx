@@ -5,6 +5,7 @@ export type IconName =
   | 'alert'
   | 'arrow'
   | 'battery'
+  | 'brokenLink'
   | 'camera'
   | 'check'
   | 'chevron'
@@ -12,6 +13,7 @@ export type IconName =
   | 'close'
   | 'desktop'
   | 'drone'
+  | 'hourglass'
   | 'lock'
   | 'layers'
   | 'mapPin'
@@ -56,6 +58,13 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M6 10h10v4H6z" />
     </>
   ),
+  brokenLink: (
+    <>
+      <path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71" />
+      <path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71" />
+      <path d="m2 2 20 20" />
+    </>
+  ),
   camera: (
     <>
       <path d="M14 5 15.5 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4.5L10 5h4Z" />
@@ -94,6 +103,13 @@ const paths: Record<IconName, ReactNode> = {
       <path d="m7 7 10 10M17 7 7 17" />
       <path d="M5 5h3v3H5zM16 5h3v3h-3zM5 16h3v3H5zM16 16h3v3h-3z" />
       <circle cx="12" cy="12" r="2" />
+    </>
+  ),
+  hourglass: (
+    <>
+      <path d="M5 2h14M5 22h14" />
+      <path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2" />
+      <path d="M7 22v-4.17a2 2 0 0 1 .59-1.42L12 12l4.41 4.41A2 2 0 0 1 17 17.83V22" />
     </>
   ),
   lock: (

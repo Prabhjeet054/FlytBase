@@ -84,10 +84,10 @@ export class ConnectionQualityTracker {
         ? navDownlink
         : null;
 
-    if (navigatorMbps !== null && socketMbps !== null) {
-      return Math.min(navigatorMbps, socketMbps);
+    if (navigatorMbps !== null) {
+      return navigatorMbps;
     }
-    return navigatorMbps ?? socketMbps;
+    return socketMbps;
   }
 
   evaluateQuality(connectionState: ConnectionState, now: number = Date.now()): ConnectionQuality {

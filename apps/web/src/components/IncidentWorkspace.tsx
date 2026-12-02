@@ -22,6 +22,8 @@ import {
 import type { IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
+import { useViewerOffline } from '../hooks/useFreshness';
+import { ConnectionBanner } from './ConnectionBanner';
 import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
@@ -131,38 +133,6 @@ const connectionFreshness: Record<ConnectionState, FreshnessState> = {
   reconnecting: 'delayed',
   offline: 'disconnected',
 };
-
-const connectionLabels: Record<ConnectionState, string> = {
-  connected: 'Connected',
-  connecting: 'Connecting…',
-  reconnecting: 'Reconnecting…',
-  offline: 'Offline',
-};
-
-function ConnectionBanner() {
-  const connectionState = useRealtimeStore((state) => state.connectionState);
-  const quality = useRealtimeStore((state) => state.quality);
-  const rttMs = useRealtimeStore((state) => state.rttMs);
-  const lastEventAt = useRealtimeStore((state) => state.lastEventAt);
-  const outboxCount = useRealtimeStore((state) => state.outbox.length);
-  const lastSyncLabel = lastEventAt
-    ? `last update ${new Date(lastEventAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
-    : 'awaiting events';
-
-  return (
-    <div className="connection-banner" role="status" data-quality={quality}>
-      <span className="connection-banner-mark">
-        <Icon name="wifi" size={14} />
-      </span>
-      <span>
-        <strong>{connectionLabels[connectionState]}</strong> · {quality}
-        {rttMs !== null ? ` (${rttMs}ms)` : ''} · {lastSyncLabel}
-        {outboxCount > 0 ? ` · ${outboxCount} queued` : ''}
-      </span>
-      <FreshnessBadge state={connectionFreshness[connectionState]} />
-    </div>
-  );
-}
 
 function FullScreenAlert({ onClose }: { onClose: () => void }) {
   return (
@@ -491,6 +461,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const joinMetricSent = useRef(false);
   const realtimeClientRef = useRef<RealtimeClient | null>(null);
   const connectionState = useRealtimeStore((state) => state.connectionState);
+  const viewerOffline = useViewerOffline();
+  const realtimeParticipants = useRealtimeStore((state) => state.incidentState.participants);
+  const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
+  const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
 
@@ -881,7 +855,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   return (
     <main
       className={`incident-workspace ${layoutMode}-layout ${isOperator ? 'operator-workspace' : 'participant-workspace'} ${layoutMode === 'phone' ? `sheet-level-${sheetLevel}` : ''}`}
+      data-connection-state={connectionState}
+      data-viewer-offline={viewerOffline ? 'true' : 'false'}
     >
+      <ConnectionBanner />
       {layoutMode === 'phone' ? (
         <header className="mobile-status-bar">
           <IncidentStatusBar incident={incident} serverTime={serverTime} compact />
@@ -926,7 +903,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               </button>
             )}
             <ThemeToggle />
-            <FreshnessBadge state={connectionFreshness[connectionState]} />
+            <FreshnessBadge state={connectionFreshness[connectionState]} compact />
           </div>
         </header>
       ) : (
@@ -990,8 +967,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </header>
       )}
 
-      {layoutMode !== 'phone' && <ConnectionBanner />}
-
       {!isOperator && handoverQuery.data?.handover && (
         <section className="handover-offer-banner" role="status">
           <div>
@@ -1048,13 +1023,45 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               sessionToken={incidentSessionToken}
               location={incident.location}
               onMapVisible={markMapVisible}
-              participantPositions={stateQuery.data?.participants.flatMap((participant) =>
-                participant.position
+              participantPositions={stateQuery.data?.participants.flatMap((participant) => {
+                const rtPos = realtimeParticipants[participant.id]?.position;
+                const apiPos = participant.position;
+                const useRt =
+                  rtPos !== undefined && (!apiPos || rtPos.receivedAt >= apiPos.recordedAt);
+                const pos = useRt ? rtPos : apiPos;
+                if (!pos) return [];
+                const livePresence = presenceMeta[participant.id];
+                const sourceConnected =
+                  participant.leftAt === null &&
+                  (livePresence
+                    ? livePresence.presence === 'connected'
+                    : participant.presenceStatus === 'connected');
+                return [
+                  {
+                    id: participant.id,
+                    displayName: participant.displayName,
+                    lat: pos.lat,
+                    lng: pos.lng,
+                    source: pos.source ?? 'gps',
+                    capturedAt: useRt ? rtPos!.capturedAt : apiPos!.recordedAt,
+                    receivedAt: useRt ? rtPos!.receivedAt : apiPos!.recordedAt,
+                    sourceConnected,
+                    isLastKnown: !sourceConnected,
+                  },
+                ];
+              })}
+              dronePositions={Object.values(realtimeDrones).flatMap((drone) =>
+                drone.attached && drone.position
                   ? [
                       {
-                        id: participant.id,
-                        displayName: participant.displayName,
-                        ...participant.position,
+                        id: drone.id,
+                        name: drone.name,
+                        lat: drone.position.lat,
+                        lng: drone.position.lng,
+                        capturedAt: drone.position.capturedAt,
+                        receivedAt: drone.position.receivedAt,
+                        sourceConnected: drone.attached,
+                        isLastKnown: !drone.attached,
                       },
                     ]
                   : [],
@@ -1141,8 +1148,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             </span>
           </div>
           <div className="map-live-chip">
-            <FreshnessBadge state={connectionFreshness[connectionState]} />
-            <span>Map data current</span>
+            <FreshnessBadge state={connectionFreshness[connectionState]} compact />
+            <span>{viewerOffline ? 'Offline — last known map' : 'Map data current'}</span>
           </div>
         </section>
 
@@ -1234,8 +1241,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
           <span>
             <span className="live-dot" /> LIVE INCIDENT
           </span>
-          <FreshnessBadge state={connectionFreshness[connectionState]} />
-          <span>Last synced just now</span>
+          <FreshnessBadge state={connectionFreshness[connectionState]} compact />
+          <span>{viewerOffline ? 'Offline mode' : 'Last synced just now'}</span>
         </div>
       )}
 

@@ -114,10 +114,10 @@ describe('DronesPanel per-field telemetry freshness', () => {
 
     expect(positionRow).toBeInTheDocument();
     expect(batteryRow).toBeInTheDocument();
-    expect(within(positionRow).getByLabelText('Data freshness: Live')).toHaveTextContent('Live');
-    expect(within(batteryRow).getByLabelText('Data freshness: Stale')).toHaveTextContent(
-      'Stale — last seen 8s ago',
-    );
+    expect(within(positionRow).getByLabelText(/^Data freshness: Live/)).toHaveTextContent('Live');
+    const batteryBadge = within(batteryRow).getByLabelText(/^Data freshness: Stale/);
+    expect(batteryBadge).toHaveTextContent('Stale');
+    expect(batteryBadge).toHaveTextContent('8s old');
 
     // Position updates 4s later while battery remains frozen
     act(() => {
@@ -141,7 +141,7 @@ describe('DronesPanel per-field telemetry freshness', () => {
       });
     });
 
-    expect(within(positionRow).getByLabelText('Data freshness: Live')).toHaveTextContent('Live');
-    expect(batteryRow).toHaveTextContent('Stale — last seen 12s ago');
+    expect(within(positionRow).getByLabelText(/^Data freshness: Live/)).toHaveTextContent('Live');
+    expect(batteryBadge).toHaveTextContent('12s old');
   });
 });

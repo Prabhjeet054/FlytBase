@@ -17,9 +17,11 @@ test.describe('clock sync and visibility heartbeats', () => {
 
       const { incidentId, inviteUrl } = await createIncidentAsOperator(ownerPage);
       await ownerPage.goto(`/ops/incidents/${incidentId}`);
-      await expect(ownerPage.locator('.connection-banner')).toContainText('Connected', {
-        timeout: 10_000,
-      });
+      await expect(ownerPage.locator('.incident-workspace')).toHaveAttribute(
+        'data-connection-state',
+        'connected',
+        { timeout: 10_000 },
+      );
 
       // Owner shares its position so the skewed client can inspect owner's position age later
       const ownerToken = await ownerPage.evaluate(
@@ -96,9 +98,11 @@ test.describe('clock sync and visibility heartbeats', () => {
         await notNow.click();
       }
 
-      await expect(skewedPage.locator('.connection-banner')).toContainText('Connected', {
-        timeout: 10_000,
-      });
+      await expect(skewedPage.locator('.incident-workspace')).toHaveAttribute(
+        'data-connection-state',
+        'connected',
+        { timeout: 10_000 },
+      );
 
       // Skewed client reports its position with its skewed Date.now() (-10 min)
       const skewedToken = await skewedPage.evaluate(
@@ -168,9 +172,11 @@ test.describe('clock sync and visibility heartbeats', () => {
 
       const { incidentId, inviteUrl } = await createIncidentAsOperator(ownerPage);
       await ownerPage.goto(`/ops/incidents/${incidentId}`);
-      await expect(ownerPage.locator('.connection-banner')).toContainText('Connected', {
-        timeout: 10_000,
-      });
+      await expect(ownerPage.locator('.incident-workspace')).toHaveAttribute(
+        'data-connection-state',
+        'connected',
+        { timeout: 10_000 },
+      );
 
       const mobileContext = await browser.newContext(devices['Pixel 7']);
       contexts.push(mobileContext);

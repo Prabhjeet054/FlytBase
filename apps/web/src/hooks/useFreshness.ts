@@ -67,6 +67,25 @@ function getFreshnessTickerSnapshot() {
 }
 
 /**
+ * True when the viewer's browser or realtime connection is offline.
+ */
+export function useViewerOffline(): boolean {
+  useSyncExternalStore(
+    subscribeFreshnessTicker,
+    getFreshnessTickerSnapshot,
+    getFreshnessTickerSnapshot,
+  );
+  const connectionState = useRealtimeStore((state) => state.connectionState);
+  const connectionTouched = useRealtimeStore((state) => state.connectionTouched);
+  const quality = useRealtimeStore((state) => state.quality);
+
+  const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!browserOnline) return true;
+  if (!connectionTouched) return false;
+  return connectionState === 'offline' || quality === 'offline';
+}
+
+/**
  * Shared 1-second freshness hook using synced serverNow() and connection state.
  * Maintains one global interval regardless of how many components subscribe.
  */

@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react';
+import type { FreshnessState } from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { getSite, type LatLng, type SiteFeature, type SiteFeatureCollection } from '../api';
+import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
 import { Icon } from './Icon';
+import { FreshnessMarkerVisual } from './MapMarkerVisual';
 
 const contours = [
   'M-20 112C72 79 82 183 177 164S291 81 371 128s89 88 199 36',
@@ -15,6 +18,33 @@ const contours = [
   'M460-20c-18 83 54 94 36 162s-77 108-29 167 92 66 77 124',
 ];
 
+export interface ParticipantMapPosition {
+  id: string;
+  displayName: string;
+  lat: number;
+  lng: number;
+  source: 'gps' | 'manual';
+  capturedAt?: number;
+  receivedAt?: number;
+  sourceConnected?: boolean;
+  freshness?: FreshnessState;
+  ageMs?: number | null;
+  isLastKnown?: boolean;
+}
+
+export interface DroneMapPosition {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  capturedAt?: number;
+  receivedAt?: number;
+  sourceConnected?: boolean;
+  freshness?: FreshnessState;
+  ageMs?: number | null;
+  isLastKnown?: boolean;
+}
+
 interface MapCanvasProps {
   siteId?: string;
   incidentId?: string;
@@ -23,13 +53,8 @@ interface MapCanvasProps {
   interactive?: boolean;
   onLocationChange?: (location: LatLng) => void;
   onMapVisible?: () => void;
-  participantPositions?: Array<{
-    id: string;
-    displayName: string;
-    lat: number;
-    lng: number;
-    source: 'gps' | 'manual';
-  }>;
+  participantPositions?: ParticipantMapPosition[];
+  dronePositions?: DroneMapPosition[];
   manualPlacementEnabled?: boolean;
   onManualPosition?: (position: LatLng) => void;
 }
@@ -45,6 +70,7 @@ export default function MapCanvas({
   onLocationChange,
   onMapVisible,
   participantPositions = [],
+  dronePositions = [],
   manualPlacementEnabled = false,
   onManualPosition,
 }: MapCanvasProps) {
@@ -232,17 +258,49 @@ export default function MapCanvas({
           {participantPositions.map((participant) => {
             const [x, y] = project(participant.lng, participant.lat, bounds);
             return (
-              <g
-                className={`participant-map-marker participant-map-marker-${participant.source}`}
+              <LiveFreshnessMarker
                 key={participant.id}
-                transform={`translate(${x} ${y})`}
-              >
-                <circle r="13" />
-                <circle className="participant-map-marker-core" r="5" />
-                <text x="16" y="4">
-                  {participant.displayName}
-                </text>
-              </g>
+                kind="participantPosition"
+                baseClass={`participant-map-marker participant-map-marker-${participant.source}`}
+                label={participant.displayName}
+                capturedAt={participant.capturedAt}
+                receivedAt={participant.receivedAt}
+                sourceConnected={participant.sourceConnected}
+                freshness={participant.freshness}
+                ageMs={participant.ageMs}
+                isLastKnown={participant.isLastKnown}
+                x={x}
+                y={y}
+              />
+            );
+          })}
+        </svg>
+      )}
+      {dronePositions.length > 0 && (
+        <svg
+          className="map-drone-layer"
+          viewBox="0 0 540 440"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Aircraft locations"
+        >
+          {dronePositions.map((drone) => {
+            const [x, y] = project(drone.lng, drone.lat, bounds);
+            return (
+              <LiveFreshnessMarker
+                key={drone.id}
+                kind="dronePosition"
+                baseClass="drone-map-marker"
+                label={drone.name}
+                capturedAt={drone.capturedAt}
+                receivedAt={drone.receivedAt}
+                sourceConnected={drone.sourceConnected}
+                freshness={drone.freshness}
+                ageMs={drone.ageMs}
+                isLastKnown={drone.isLastKnown}
+                x={x}
+                y={y}
+              />
             );
           })}
         </svg>
@@ -259,6 +317,66 @@ export default function MapCanvas({
         <div className="map-attribution">FIELD/LINK · SHARED OPERATIONAL MAP</div>
       )}
     </div>
+  );
+}
+
+function LiveFreshnessMarker({
+  kind,
+  baseClass,
+  label,
+  capturedAt,
+  receivedAt,
+  sourceConnected,
+  freshness: explicitFreshness,
+  ageMs: explicitAgeMs,
+  isLastKnown: explicitLastKnown,
+  x,
+  y,
+}: {
+  kind: 'participantPosition' | 'dronePosition';
+  baseClass: string;
+  label: string;
+  capturedAt?: number;
+  receivedAt?: number;
+  sourceConnected?: boolean;
+  freshness?: FreshnessState;
+  ageMs?: number | null;
+  isLastKnown?: boolean;
+  x: number;
+  y: number;
+}) {
+  const viewerOffline = useViewerOffline();
+  const hasTimestamps = capturedAt !== undefined || receivedAt !== undefined;
+  const computed = useFreshness(
+    kind,
+    hasTimestamps
+      ? {
+          capturedAt: capturedAt ?? receivedAt,
+          receivedAt: receivedAt ?? capturedAt,
+          sourceConnected: sourceConnected ?? true,
+          exists: true,
+        }
+      : { exists: false },
+  );
+
+  const rawFreshness = hasTimestamps ? computed.state : (explicitFreshness ?? 'live');
+  const freshness: FreshnessState =
+    viewerOffline && rawFreshness !== 'unavailable' ? 'disconnected' : rawFreshness;
+  const ageMs = hasTimestamps ? computed.ageMs : (explicitAgeMs ?? null);
+  const isLastKnown =
+    explicitLastKnown ?? (freshness === 'disconnected' || sourceConnected === false);
+
+  return (
+    <FreshnessMarkerVisual
+      baseClass={baseClass}
+      label={label}
+      freshness={freshness}
+      ageMs={ageMs}
+      capturedAt={capturedAt ?? receivedAt}
+      isLastKnown={isLastKnown}
+      x={x}
+      y={y}
+    />
   );
 }
 

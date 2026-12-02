@@ -22,9 +22,11 @@ test('pixel-7 queues message offline ("Sending…") and delivers once on reconne
 
     const { incidentId, inviteUrl } = await createIncidentAsOperator(ownerPage);
     await ownerPage.goto(`/ops/incidents/${incidentId}`);
-    await expect(ownerPage.locator('.connection-banner')).toContainText('Connected', {
-      timeout: 10_000,
-    });
+    await expect(ownerPage.locator('.incident-workspace')).toHaveAttribute(
+      'data-connection-state',
+      'connected',
+      { timeout: 10_000 },
+    );
 
     const mobileContext = await browser.newContext(devices['Pixel 7']);
     contexts.push(mobileContext);

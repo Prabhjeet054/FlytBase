@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IncidentSummary } from '../api';
 import { serverNow, useRealtimeStore } from '../realtime';
+import { FreshnessLegend } from './FreshnessLegend';
 
 function formatElapsed(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
@@ -54,6 +55,7 @@ export function IncidentStatusBar({
       >
         {elapsed}
       </time>
+      <FreshnessLegend />
     </div>
   );
 }

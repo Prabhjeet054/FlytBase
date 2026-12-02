@@ -1,46 +1,107 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { realtimeStore } from '../realtime';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
 
-afterEach(cleanup);
+beforeEach(() => {
+  Object.defineProperty(navigator, 'onLine', {
+    configurable: true,
+    value: true,
+  });
+  realtimeStore.getState().reset(null);
+});
+
+afterEach(() => {
+  cleanup();
+  realtimeStore.getState().reset(null);
+});
 
 const freshnessCases: {
   state: FreshnessState;
-  label: string;
-  icon: string;
+  ageMs?: number;
+  expectedText: string;
+  icon?: string;
   accessibleName: string;
 }[] = [
-  { state: 'live', label: 'Live', icon: 'activity', accessibleName: 'Data freshness: Live' },
-  { state: 'delayed', label: 'Delayed', icon: 'clock', accessibleName: 'Data freshness: Delayed' },
-  { state: 'stale', label: 'Stale', icon: 'alert', accessibleName: 'Data freshness: Stale' },
+  {
+    state: 'live',
+    expectedText: 'Live',
+    accessibleName: 'Data freshness: Live, updating in real time.',
+  },
+  {
+    state: 'delayed',
+    ageMs: 4_000,
+    expectedText: 'Delayed4s behind',
+    icon: 'clock',
+    accessibleName: 'Data freshness: Delayed, 4s behind.',
+  },
+  {
+    state: 'stale',
+    ageMs: 120_000,
+    expectedText: 'Stale2 min old',
+    icon: 'hourglass',
+    accessibleName: 'Data freshness: Stale, data is 2 min old.',
+  },
   {
     state: 'disconnected',
-    label: 'Disconnected',
-    icon: 'wifi',
-    accessibleName: 'Data freshness: Disconnected',
+    expectedText: 'Disconnected',
+    icon: 'brokenLink',
+    accessibleName: 'Data freshness: Disconnected, connection lost.',
   },
   {
     state: 'unavailable',
-    label: '— Unavailable',
-    icon: 'close',
-    accessibleName: 'Data freshness: Unavailable',
+    expectedText: '—not available',
+    accessibleName: 'Data freshness: Unavailable, data is not available.',
   },
 ];
 
 describe('FreshnessBadge', () => {
   it.each(freshnessCases)(
-    'shows the $state icon and text',
-    ({ state, label, icon, accessibleName }) => {
-      const { container } = render(<FreshnessBadge state={state} />);
+    'shows the $state icon, word, age, and full-sentence aria-label',
+    ({ state, ageMs, expectedText, icon, accessibleName }) => {
+      const { container } = render(<FreshnessBadge state={state} ageMs={ageMs} />);
       const badge = container.querySelector('.freshness');
-      const statusIcon = badge?.querySelector('svg');
 
       expect(badge).toHaveAccessibleName(accessibleName);
-      expect(badge).toHaveTextContent(label);
-      expect(statusIcon).toHaveAttribute('data-icon', icon);
+      expect(badge).toHaveTextContent(expectedText);
+
+      if (state === 'live') {
+        expect(badge?.querySelector('.freshness-live-dot')).toBeInTheDocument();
+      } else if (icon) {
+        expect(badge?.querySelector('svg')).toHaveAttribute('data-icon', icon);
+      } else {
+        expect(badge?.querySelector('.freshness-dash')).toHaveTextContent('—');
+      }
     },
   );
+
+  it('omits the age phrase in compact mode', () => {
+    const fourSecondsMs = 4 * 1_000;
+    const { container } = render(<FreshnessBadge state="delayed" ageMs={fourSecondsMs} compact />);
+    const badge = container.querySelector('.freshness');
+    expect(badge).toHaveTextContent('Delayed');
+    expect(badge).not.toHaveTextContent('4s behind');
+    expect(badge).toHaveAccessibleName('Data freshness: Delayed, 4s behind.');
+  });
+
+  it('switches automatically to Disconnected styling when viewer goes offline', () => {
+    realtimeStore.getState().reset('inc-1');
+    realtimeStore.getState().setConnectionState('connected');
+
+    const { container } = render(<FreshnessBadge state="live" />);
+    expect(container.querySelector('.freshness')).toHaveClass('freshness-live');
+
+    act(() => {
+      realtimeStore.getState().setConnectionState('offline');
+    });
+
+    const badge = container.querySelector('.freshness');
+    expect(badge).toHaveClass('freshness-disconnected');
+    expect(badge).toHaveTextContent('Disconnected');
+    expect(badge?.querySelector('svg')).toHaveAttribute('data-icon', 'brokenLink');
+    expect(badge).toHaveAccessibleName('Data freshness: Disconnected, you are offline.');
+  });
 });

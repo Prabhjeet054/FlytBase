@@ -12,6 +12,9 @@ import { ParticipantPage } from './pages/ParticipantPage';
 import { useUiStore } from './stores/ui';
 
 const ReviewPage = lazy(() => import('./pages/ReviewPage'));
+const FreshnessGalleryPage = lazy(() =>
+  import('./pages/FreshnessGalleryPage').then((mod) => ({ default: mod.FreshnessGalleryPage })),
+);
 
 function ReviewRoute() {
   const operatorSession = useQuery({
@@ -59,6 +62,14 @@ function AppRoutes() {
         <Route path="/code" element={<JoinPage />} />
         <Route path="/i/:incidentId" element={<ParticipantPage />} />
         <Route path="/review/:incidentId" element={<ReviewRoute />} />
+        <Route
+          path="/__freshness-gallery"
+          element={
+            <Suspense fallback={null}>
+              <FreshnessGalleryPage />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
       <ToastViewport />

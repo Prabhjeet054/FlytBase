@@ -115,6 +115,7 @@ export class RealtimeClient {
 
   private socket: RealtimeSocketLike | null = null;
   private intentionallyDisconnected = false;
+  private networkOffline = false;
   private synced = false;
   private inFlightCommands = new Set<string>();
   private inFlightRangeFrom: number | null = null;
@@ -183,6 +184,7 @@ export class RealtimeClient {
 
   async connect(): Promise<void> {
     this.intentionallyDisconnected = false;
+    this.networkOffline = isNavigatorOffline();
     this.synced = false;
     this.inFlightCommands.clear();
     this.inFlightRangeFrom = null;
@@ -333,6 +335,7 @@ export class RealtimeClient {
 
     socket.on('connect', () => {
       this.synced = false;
+      this.networkOffline = false;
       this.inFlightCommands.clear();
       this.inFlightRangeFrom = null;
       this.updateConnectionState('connected');
@@ -399,7 +402,7 @@ export class RealtimeClient {
       this.inFlightCommands.clear();
       this.inFlightRangeFrom = null;
       this.stopTimers();
-      if (this.intentionallyDisconnected || isNavigatorOffline()) {
+      if (this.intentionallyDisconnected || this.networkOffline || isNavigatorOffline()) {
         this.updateConnectionState('offline');
       } else {
         this.updateConnectionState('reconnecting');
@@ -558,18 +561,28 @@ export class RealtimeClient {
   private attachNetworkListeners(): void {
     if (typeof window !== 'undefined' && !this.onOnlineListener && !this.onOfflineListener) {
       this.onOfflineListener = () => {
+        this.networkOffline = true;
         this.synced = false;
         this.inFlightCommands.clear();
         this.stopTimers();
+        this.qualityTracker.reset();
+        this.socket?.disconnect();
         this.updateConnectionState('offline');
       };
       this.onOnlineListener = () => {
+        this.networkOffline = false;
         if (this.intentionallyDisconnected) return;
         if (!this.socket?.connected) {
           this.updateConnectionState('reconnecting');
           this.socket?.connect();
-        } else if (this.synced) {
-          void this.flushOutbox();
+        } else {
+          this.updateConnectionState('connected');
+          this.startTimers();
+          this.emitHeartbeat();
+          void this.runInitialClockSync();
+          if (this.synced) {
+            void this.flushOutbox();
+          }
         }
       };
       window.addEventListener('offline', this.onOfflineListener);

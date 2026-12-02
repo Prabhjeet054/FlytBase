@@ -42,7 +42,12 @@ function TelemetryFieldRow({
     <div className="drone-metric-row" data-telemetry-field={fieldKey}>
       <span className="drone-metric-name">{field.label ?? fieldKey}</span>
       <span className="drone-metric-value">{formatTelemetryValue(field)}</span>
-      <FreshnessBadge state={freshness.state} label={freshness.label} title={freshness.label} />
+      <FreshnessBadge
+        state={freshness.state}
+        ageMs={freshness.ageMs}
+        reason={freshness.reason}
+        title={freshness.label}
+      />
     </div>
   );
 }
@@ -115,7 +120,13 @@ function DroneCard({ drone }: { drone: MergedDroneView }) {
             {drone.model} · {drone.status}
           </small>
         </span>
-        <FreshnessBadge state={summaryFreshness.state} title={summaryFreshness.label} />
+        <FreshnessBadge
+          state={summaryFreshness.state}
+          ageMs={summaryFreshness.ageMs}
+          reason={summaryFreshness.reason}
+          compact
+          title={summaryFreshness.label}
+        />
       </div>
 
       {(rt?.position || telemetryEntries.length > 0 || videoFreshness.state !== 'unavailable') && (
@@ -128,7 +139,8 @@ function DroneCard({ drone }: { drone: MergedDroneView }) {
               </span>
               <FreshnessBadge
                 state={positionFreshness.state}
-                label={positionFreshness.label}
+                ageMs={positionFreshness.ageMs}
+                reason={positionFreshness.reason}
                 title={positionFreshness.label}
               />
             </div>
@@ -140,7 +152,8 @@ function DroneCard({ drone }: { drone: MergedDroneView }) {
               <span className="drone-metric-value">{rt?.streamState ?? 'unknown'}</span>
               <FreshnessBadge
                 state={videoFreshness.state}
-                label={videoFreshness.label}
+                ageMs={videoFreshness.ageMs}
+                reason={videoFreshness.reason}
                 title={videoFreshness.label}
               />
             </div>
