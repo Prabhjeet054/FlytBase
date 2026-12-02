@@ -24,6 +24,12 @@ import { loadStreetsStyle } from './streetsStyle';
 import { incidentTileUrls, prefetchMapTiles, shouldPrefetchTiles } from './tilePrefetch';
 import { useInjectedParticipants } from './useInjectedParticipants';
 import { PeopleFilterBar } from './PeopleFilterBar';
+import { AnnotationCard } from '../annotations/AnnotationCard';
+import { AnnotationComposer, type AnnotationDraft } from '../annotations/AnnotationComposer';
+import { annotationPoint, siteFeatureRing } from '../annotations/annotationModel';
+import type { DrawResult, DrawTool } from '../annotations/drawTypes';
+import { AnnotationDrawer } from '../annotations/terraDraw';
+import { Icon } from '../components/Icon';
 import { PersonCard } from './PersonCard';
 import {
   EMPTY_PEOPLE_FILTER,
@@ -34,6 +40,10 @@ import {
 
 const PERSON_LAYERS = ['people-circles', 'people-codes', 'people-labels', 'people-heading'];
 const CLUSTER_LAYERS = ['people-cluster-circles', 'people-cluster-labels'];
+const ANNOTATION_LAYERS = ['pin-circles', 'pin-glyphs', 'zone-line', 'zone-fill'];
+const SITE_LAYERS = ['site-fill', 'site-line'];
+
+export type AnnotationSubmitResult = { ok: true } | { ok: false; message: string };
 
 export interface IncidentMapProps {
   siteId?: string;
@@ -54,6 +64,13 @@ export interface IncidentMapProps {
   onManualPosition?: (position: LatLng) => void;
   onSharePoint?: (position: LatLng) => void;
   onAskDroneLook?: (position: LatLng) => void;
+  /** This viewer's role, for which annotation categories they may draw. */
+  viewerRole?: string;
+  viewerParticipantId?: string;
+  teams?: readonly string[];
+  participantNames?: Record<string, string>;
+  onSubmitAnnotation?: (draft: AnnotationDraft) => Promise<AnnotationSubmitResult>;
+  onDiscussAnnotation?: (input: { callsign?: string; label: string }) => void;
 }
 
 export default function IncidentMap(props: IncidentMapProps) {
@@ -92,6 +109,14 @@ export default function IncidentMap(props: IncidentMapProps) {
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>(EMPTY_PEOPLE_FILTER);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [trailIds, setTrailIds] = useState<ReadonlySet<string>>(() => new Set());
+  const drawerRef = useRef<AnnotationDrawer | null>(null);
+  const drawCancel = useRef<(() => void) | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
+  const [drawn, setDrawn] = useState<DrawResult | null>(null);
+  const [annotationError, setAnnotationError] = useState<string | null>(null);
+  const [annotationBusy, setAnnotationBusy] = useState(false);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const siteQuery = useQuery({
     queryKey: ['site', props.siteId, props.incidentId],
     queryFn: () => getSite(props.siteId ?? '', props.incidentId, props.sessionToken),
@@ -133,11 +158,12 @@ export default function IncidentMap(props: IncidentMapProps) {
     return () => {
       cancelled = true;
       observer.disconnect();
+      drawerRef.current?.destroy();
+      drawerRef.current = null;
       mapRef.current?.destroy();
       mapRef.current = null;
     };
     // The map is created once. Base-style changes go through setBase.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -146,6 +172,54 @@ export default function IncidentMap(props: IncidentMapProps) {
     setZoom(map.getZoom());
     return map.onZoom(setZoom);
   }, [ready]);
+
+  function closeComposer() {
+    drawCancel.current?.();
+    drawCancel.current = null;
+    setComposerOpen(false);
+    setDrawTool(null);
+    setDrawn(null);
+    setAnnotationError(null);
+    rootRef.current?.removeAttribute('data-drawing');
+  }
+
+  function pickTool(tool: DrawTool) {
+    drawCancel.current?.();
+    drawCancel.current = null;
+    setDrawn(null);
+    setAnnotationError(null);
+    setDrawTool(tool);
+    rootRef.current?.setAttribute('data-drawing', tool);
+    if (tool === 'feature') return;
+    const map = mapRef.current;
+    if (!map) return;
+    drawerRef.current ??= new AnnotationDrawer(map.rawMap());
+    const session = drawerRef.current.start(tool);
+    drawCancel.current = session.cancel;
+    void session.result.then((result) => {
+      if (!result) return;
+      drawCancel.current = null;
+      rootRef.current?.removeAttribute('data-drawing');
+      setDrawn(result);
+    });
+  }
+
+  async function submitAnnotation(draft: AnnotationDraft) {
+    if (!props.onSubmitAnnotation) return;
+    setAnnotationBusy(true);
+    setAnnotationError(null);
+    try {
+      const result = await props.onSubmitAnnotation(draft);
+      if (result.ok) closeComposer();
+      else setAnnotationError(result.message);
+    } finally {
+      setAnnotationBusy(false);
+    }
+  }
+
+  const selectedAnnotation = selectedAnnotationId
+    ? (incident.annotations[selectedAnnotationId] ?? null)
+    : null;
 
   const allPeople = injectedPeople ?? props.people ?? [];
   const now = serverNow();
@@ -307,10 +381,36 @@ export default function IncidentMap(props: IncidentMapProps) {
         ) {
           return;
         }
+        if (target?.closest('.annotation-composer, .annotation-card, .map-draw-button')) return;
         const point = pointFromEvent(event);
         if (!point) return;
         setContextMenu(null);
         const map = mapRef.current;
+        if (composerOpen && drawTool === 'feature' && !drawn) {
+          const siteHit = map?.queryAt(point.x, point.y, SITE_LAYERS)[0];
+          const label = typeof siteHit?.properties.label === 'string' ? siteHit.properties.label : null;
+          const ring = label ? siteFeatureRing(features, label) : null;
+          if (label && ring) {
+            rootRef.current?.removeAttribute('data-drawing');
+            setDrawn({
+              kind: 'polygon',
+              geometry: { type: 'Polygon', coordinates: [ring] },
+              structureRef: label,
+            });
+          } else {
+            setAnnotationError('Tap a building, tank or structure.');
+          }
+          return;
+        }
+        // Terra Draw owns clicks while a shape is being drawn.
+        if (composerOpen && drawTool && !drawn) return;
+        const annotationHit = map?.queryAt(point.x, point.y, ANNOTATION_LAYERS)[0];
+        if (annotationHit && typeof annotationHit.properties.annotationId === 'string') {
+          setSeen(null);
+          setSelectedPersonId(null);
+          setSelectedAnnotationId(annotationHit.properties.annotationId);
+          return;
+        }
         const personHit = map?.queryAt(point.x, point.y, PERSON_LAYERS)[0];
         if (personHit && typeof personHit.properties.participantId === 'string') {
           setSeen(null);
@@ -331,6 +431,7 @@ export default function IncidentMap(props: IncidentMapProps) {
       }}
       onContextMenuCapture={(event) => {
         event.preventDefault();
+        if (composerOpen && drawTool && !drawn) return;
         const point = pointFromEvent(event);
         if (point) openContext(point);
       }}
@@ -362,6 +463,51 @@ export default function IncidentMap(props: IncidentMapProps) {
           {mapError}
         </p>
       )}
+      {props.onSubmitAnnotation && !composerOpen && (
+        <button
+          type="button"
+          className="map-draw-button button button-primary"
+          aria-label="Add to the map"
+          onClick={() => {
+            setSelectedAnnotationId(null);
+            setSelectedPersonId(null);
+            setComposerOpen(true);
+          }}
+        >
+          <Icon name="mapPin" size={16} /> Draw
+        </button>
+      )}
+      {composerOpen && (
+        <AnnotationComposer
+          role={props.viewerRole ?? 'field'}
+          teams={props.teams ?? []}
+          drawing={drawTool}
+          drawn={drawn}
+          error={annotationError}
+          busy={annotationBusy}
+          onPickTool={pickTool}
+          onCancel={closeComposer}
+          onSubmit={(draft) => void submitAnnotation(draft)}
+        />
+      )}
+      {selectedAnnotation && !composerOpen && (
+        <AnnotationCard
+          annotation={selectedAnnotation}
+          authorName={props.participantNames?.[selectedAnnotation.createdBy] ?? 'Someone'}
+          now={now}
+          viewer={props.viewerPosition ?? null}
+          canEdit={false}
+          versionCount={selectedAnnotation.version}
+          onDiscuss={() =>
+            props.onDiscussAnnotation?.({
+              ...(selectedAnnotation.callsign ? { callsign: selectedAnnotation.callsign } : {}),
+              label: selectedAnnotation.label,
+            })
+          }
+          onAskDrone={() => props.onAskDroneLook?.(annotationPoint(selectedAnnotation))}
+          onClose={() => setSelectedAnnotationId(null)}
+        />
+      )}
       <PeopleFilterBar
         people={allPeople}
         filter={peopleFilter}
@@ -371,7 +517,7 @@ export default function IncidentMap(props: IncidentMapProps) {
           if (result.participantId) setSelectedPersonId(result.participantId);
         }}
       />
-      {selectedPerson && (
+      {selectedPerson && !selectedAnnotation && (
         <PersonCard
           person={selectedPerson}
           viewer={props.viewerPosition ?? null}

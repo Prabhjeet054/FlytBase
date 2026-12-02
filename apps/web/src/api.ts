@@ -1,4 +1,4 @@
-import type { IncidentEvent } from '@lir/shared';
+import type { Annotation, IncidentEvent } from '@lir/shared';
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(
   /\/$/,
@@ -565,6 +565,28 @@ export function reportParticipantPosition(
       headers: { authorization: `Bearer ${sessionToken}` },
       body: JSON.stringify({ ...position, capturedAt: Date.now() }),
     },
+  );
+}
+
+export function createAnnotation(
+  incidentId: string,
+  sessionToken: string,
+  annotation: object,
+) {
+  return request<{ annotation: Annotation; seq: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/annotations`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(annotation),
+    },
+  );
+}
+
+export function removeAnnotation(incidentId: string, sessionToken: string, annotationId: string) {
+  return request<{ removed: true }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/annotations/${encodeURIComponent(annotationId)}`,
+    { method: 'DELETE', headers: { authorization: `Bearer ${sessionToken}` } },
   );
 }
 

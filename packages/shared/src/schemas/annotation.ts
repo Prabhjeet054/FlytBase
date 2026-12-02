@@ -18,6 +18,11 @@ export const annotationCategorySchema = z.enum([
 
 export const annotationStatusSchema = z.enum(['active', 'superseded', 'removed']);
 
+export const annotationSeveritySchema = z.enum(['info', 'caution', 'critical']);
+
+/** Short radio-friendly handle, e.g. "H-3" (hazard 3) or "Z-2" (no-go zone 2). */
+export const annotationCallsignSchema = z.string().regex(/^[A-Z]-\d{1,4}$/);
+
 export const annotationStyleSchema = z.object({
   color: z.string().min(1).optional(),
   fillOpacity: z.number().min(0).max(1).optional(),
@@ -33,6 +38,10 @@ const annotationObjectSchema = z.object({
   geometry: geometrySchema,
   style: annotationStyleSchema.optional(),
   assignedTeam: z.string().min(1).optional(),
+  callsign: annotationCallsignSchema.optional(),
+  severity: annotationSeveritySchema.optional(),
+  /** Label of the site feature this annotation is about ("Tank 3"). */
+  structureRef: z.string().min(1).max(80).optional(),
   version: z.number().int().positive(),
   supersedesId: uuidSchema.optional(),
   status: annotationStatusSchema,
@@ -87,5 +96,6 @@ export const annotationSubmitPayloadSchema = annotationObjectSchema
 export type AnnotationKind = z.infer<typeof annotationKindSchema>;
 export type AnnotationCategory = z.infer<typeof annotationCategorySchema>;
 export type AnnotationStatus = z.infer<typeof annotationStatusSchema>;
+export type AnnotationSeverity = z.infer<typeof annotationSeveritySchema>;
 export type AnnotationStyle = z.infer<typeof annotationStyleSchema>;
 export type Annotation = z.infer<typeof annotationSchema>;

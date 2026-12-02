@@ -139,6 +139,12 @@ importers:
       socket.io-client:
         specifier: ^4.8.4
         version: 4.8.4
+      terra-draw:
+        specifier: ^1.40.0
+        version: 1.40.0
+      terra-draw-maplibre-gl-adapter:
+        specifier: ^1.5.0
+        version: 1.5.0(maplibre-gl@6.20.0(@types/react@18.3.32)(immer@11.2.14)(react@18.3.1))(terra-draw@1.40.0)
       zustand:
         specifier: ^5.1.0
         version: 5.1.0(@types/react@18.3.32)(immer@11.2.14)(react@18.3.1)
@@ -3654,6 +3660,15 @@ packages:
   tempy@0.6.0:
     resolution: {integrity: sha512-G13vtMYPT/J8A4X2SjdtBTphZlrp1gKv6hZiOjw14RCWg6GbHuQBGtjlx75xLbYV/wEc0D7G5K4rxKP/cXk8Bw==}
     engines: {node: '>=10'}
+
+  terra-draw-maplibre-gl-adapter@1.5.0:
+    resolution: {integrity: sha512-wUv7WDIKln+cWkJOJZ68cOLwFhcBXlSN3GF56Dx8GLnmTTnQEZbIyzWRHjsxhn+TOXvxBOlCDl5JmCghIW3L4g==}
+    peerDependencies:
+      maplibre-gl: '>=4'
+      terra-draw: ^1.0.0
+
+  terra-draw@1.40.0:
+    resolution: {integrity: sha512-HMq/Eo0pU5nAm+KqKYYCoTChenh5PWXOFguIwIM1+w6jy7+smBElC3a7NRRqLGBb9oq/zOVZYypFUMui+JeqIA==}
 
   terser@5.51.4:
     resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
@@ -7675,6 +7690,13 @@ snapshots:
       temp-dir: 2.0.0
       type-fest: 0.16.0
       unique-string: 2.0.0
+
+  terra-draw-maplibre-gl-adapter@1.5.0(maplibre-gl@6.20.0(@types/react@18.3.32)(immer@11.2.14)(react@18.3.1))(terra-draw@1.40.0):
+    dependencies:
+      maplibre-gl: 6.20.0(@types/react@18.3.32)(immer@11.2.14)(react@18.3.1)
+      terra-draw: 1.40.0
+
+  terra-draw@1.40.0: {}
 
   terser@5.51.4:
     dependencies:

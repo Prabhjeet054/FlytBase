@@ -23,6 +23,13 @@ Technical decisions worth remembering.
 - **Alternatives:** Unordered room-wide `io.to(room).emit(...)`. Dropping events before `EventStore` persistence. Refusing telemetry/position updates globally when a single mobile viewer is slow.
 - **Reason:** Slow or buffered mobile links otherwise stall urgent P0/P1 traffic behind bursts of P2 positions, P3 telemetry, and P5 video frames (head-of-line blocking) and risk crashing or timing out sockets. Per-socket prioritization isolates slow viewers from fast viewers while keeping the Postgres event log complete for audit, review, and reconnect catchup.
 
+### 2026-12-03 — Who may draw which annotation
+
+- **Date:** 2026-12-03
+- **Decision:** Anyone on the incident may create pins, notes, hazards, people, structures, access routes and staging points, and may change or remove the ones they created. No-go zones, the incident area and search sectors direct where people go, so only the `owner` and `commander` roles may create, update or remove them. One rule in `@lir/shared` (`canCreateCategory`, `canEditAnnotation`) is applied by the socket command and by `POST/DELETE /api/incidents/:id/annotations`, which answers 403 when it refuses. The server also rejects areas with fewer than 3 points or that cross themselves, and assigns per-category callsigns (`H-3`, `Z-2`, `S-4`) that survive new versions.
+- **Alternatives:** Letting everyone draw everything and relying on review. A per-incident permissions table. Checking only in the client.
+- **Reason:** A wrong no-go zone sends people into danger or keeps them from someone who needs help, so it must come from command. Hazards are the opposite: the person who sees the gas leak must be able to mark it at once. Checking on the server keeps an old or modified client from bypassing the rule.
+
 ## Template
 
 Copy this block for each entry.

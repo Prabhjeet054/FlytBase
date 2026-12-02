@@ -104,9 +104,11 @@ export {
 } from './schemas/alert.js';
 export type { Alert, AlertKind, AlertSeverity, AlertSubject } from './schemas/alert.js';
 export {
+  annotationCallsignSchema,
   annotationCategorySchema,
   annotationKindSchema,
   annotationSchema,
+  annotationSeveritySchema,
   annotationStatusSchema,
   annotationStyleSchema,
 } from './schemas/annotation.js';
@@ -114,9 +116,26 @@ export type {
   Annotation,
   AnnotationCategory,
   AnnotationKind,
+  AnnotationSeverity,
   AnnotationStatus,
   AnnotationStyle,
 } from './schemas/annotation.js';
+export {
+  CATEGORY_CALLSIGN_PREFIX,
+  CATEGORY_EDITORS,
+  CATEGORY_KINDS,
+  COMMAND_ROLES,
+  callsignReferences,
+  canCreateCategory,
+  canEditAnnotation,
+  nextCallsign,
+} from './annotations/policy.js';
+export {
+  ringSelfIntersects,
+  segmentsIntersect,
+  validateAnnotationGeometry,
+} from './annotations/validate.js';
+export type { GeometryCheck } from './annotations/validate.js';
 export { droneSchema } from './schemas/drone.js';
 export type { Drone } from './schemas/drone.js';
 export {

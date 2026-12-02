@@ -1,3 +1,8 @@
+import {
+  AnnotationRejected,
+  buildAnnotationEvent,
+  checkAnnotationRemoval,
+} from '../annotations/annotationCommand.js';
 import { randomUUID } from 'node:crypto';
 import {
   socketCommandSchema,
@@ -209,45 +214,37 @@ async function mapCommandToEvent(
 
     case 'annotation.submit': {
       const projection = await deps.projections.getOrLoad(incidentId);
-      const supersedesId = command.payload.supersedesId;
-      const superseded = supersedesId ? projection.annotations[supersedesId] : undefined;
-      if (command.payload.category === 'no_go' || superseded?.category === 'no_go') {
-        if (role !== 'owner' && role !== 'commander') {
-          throw new CommandRejectedError(
-            'forbidden',
-            'Only owners and commanders may create or update no-go zones.',
-          );
-        }
-      }
-      if (supersedesId && !superseded) {
-        throw new CommandRejectedError('not_found', 'Superseded annotation was not found.');
-      }
-      const { id, ...rest } = command.payload;
-      return {
-        eventType: supersedesId ? 'annotation.updated' : 'annotation.created',
-        payload: {
-          ...rest,
-          id: id ?? randomUUID(),
+      try {
+        return buildAnnotationEvent({
+          annotations: projection.annotations,
+          role,
+          participantId,
           incidentId,
-          version: superseded ? superseded.version + 1 : 1,
-          status: 'active',
-          createdBy: participantId,
-          createdAt: command.occurredAt ?? now,
-        },
-      };
+          payload: command.payload,
+          now: command.occurredAt ?? now,
+        });
+      } catch (error) {
+        if (error instanceof AnnotationRejected) {
+          throw new CommandRejectedError(error.code, error.message);
+        }
+        throw error;
+      }
     }
 
     case 'annotation.remove': {
       const projection = await deps.projections.getOrLoad(incidentId);
-      const existing = projection.annotations[command.payload.annotationId];
-      if (!existing) {
-        throw new CommandRejectedError('not_found', 'Annotation not found.');
-      }
-      if (existing.category === 'no_go' && role !== 'owner' && role !== 'commander') {
-        throw new CommandRejectedError(
-          'forbidden',
-          'Only owners and commanders may remove no-go zones.',
-        );
+      try {
+        checkAnnotationRemoval({
+          annotations: projection.annotations,
+          role,
+          participantId,
+          annotationId: command.payload.annotationId,
+        });
+      } catch (error) {
+        if (error instanceof AnnotationRejected) {
+          throw new CommandRejectedError(error.code, error.message);
+        }
+        throw error;
       }
       return {
         eventType: 'annotation.removed',

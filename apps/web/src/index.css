@@ -5848,3 +5848,129 @@ input:focus-visible {
     width: 120px;
   }
 }
+
+/* Prompt 29 — annotations */
+.map-draw-button {
+  position: absolute;
+  z-index: 8;
+  right: 72px;
+  bottom: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.incident-map[data-drawing] .incident-map-canvas {
+  cursor: crosshair;
+  outline: 2px dashed rgba(56, 189, 248, 0.6);
+  outline-offset: -2px;
+}
+
+.annotation-composer {
+  display: grid;
+  gap: 10px;
+}
+
+.annotation-composer-head,
+.annotation-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.annotation-composer-head h3,
+.annotation-card-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.annotation-card-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+}
+
+.annotation-card-head p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.annotation-card-chip {
+  display: inline-grid;
+  min-width: 40px;
+  height: 32px;
+  padding: 0 8px;
+  place-items: center;
+  color: #0b1220;
+  font-weight: 800;
+  border-radius: 8px;
+}
+
+.annotation-tools,
+.annotation-categories,
+.annotation-severity,
+.annotation-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.annotation-categories legend,
+.annotation-severity legend,
+.annotation-field > span {
+  width: 100%;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.annotation-field {
+  display: grid;
+  gap: 4px;
+}
+
+.annotation-field input,
+.annotation-field select {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-raised, rgba(15, 23, 42, 0.6));
+}
+
+.annotation-help {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.annotation-error {
+  margin: 0;
+  padding: 8px 10px;
+  color: #fecaca;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.severity-critical {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.severity-caution {
+  color: #fbbf24;
+}
+
+@media (max-width: 767px) {
+  .map-draw-button {
+    right: 64px;
+    bottom: 96px;
+  }
+}

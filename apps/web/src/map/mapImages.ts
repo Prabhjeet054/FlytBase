@@ -1,4 +1,5 @@
-type MapLike = import('maplibre-gl').Map;
+import type { Map as MapLibreMap } from 'maplibre-gl';
+type MapLike = MapLibreMap;
 
 /** Canvas-drawn map images: person heading arrow, disconnected slash, no-go hatch, and more. */
 export function addMapImages(map: MapLike): void {

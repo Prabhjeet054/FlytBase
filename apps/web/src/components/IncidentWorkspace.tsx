@@ -18,6 +18,7 @@ import {
   shareDroneSnapshot,
   type IncidentDrone,
   type IncidentStateParticipant,
+  createAnnotation,
 } from '../api';
 import type { IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
@@ -1379,6 +1380,41 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               sessionToken={incidentSessionToken}
               location={incident.location}
               onMapVisible={markMapVisible}
+              viewerRole={selfParticipant?.role}
+              viewerParticipantId={selfParticipant?.id}
+              teams={(stateQuery.data?.teams ?? []).map((team) => team.name)}
+              participantNames={Object.fromEntries(
+                (stateQuery.data?.participants ?? []).map((participant) => [
+                  participant.id,
+                  participant.displayName,
+                ]),
+              )}
+              onSubmitAnnotation={async (draft) => {
+                if (!incidentSessionToken) {
+                  return { ok: false as const, message: 'Join the incident to draw on the map.' };
+                }
+                try {
+                  const created = await createAnnotation(incident.id, incidentSessionToken, draft);
+                  addToast(
+                    `${created.annotation.callsign ?? ''} ${created.annotation.label} added to the map.`.trim(),
+                    'success',
+                  );
+                  return { ok: true as const };
+                } catch (error) {
+                  return {
+                    ok: false as const,
+                    message: error instanceof Error ? error.message : 'Could not save to the map.',
+                  };
+                }
+              }}
+              onDiscussAnnotation={({ callsign, label }) => {
+                setMessagePrefill({
+                  text: callsign ? `#${callsign} ` : `${label}: `,
+                  token: Date.now(),
+                });
+                setActiveTab('Messages');
+                setSheetLevel(2);
+              }}
               people={buildMapPeople(
                 stateQuery.data?.participants,
                 realtimeParticipants,

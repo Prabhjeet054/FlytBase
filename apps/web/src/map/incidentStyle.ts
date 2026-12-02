@@ -1,3 +1,4 @@
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl';
 import { addHazardIcons } from './hazardIcons';
 import { addMapImages } from './mapImages';
@@ -24,8 +25,8 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   personTrails: [],
   drones: [],
   cameras: ['camera-fill', 'camera-line'],
-  zones: ['zone-fill', 'zone-line'],
-  pins: ['pin-circles', 'pin-labels'],
+  zones: ['zone-fill', 'zone-line', 'zone-labels'],
+  pins: ['pin-circles', 'pin-glyphs', 'pin-labels'],
   media: ['media-circles'],
   trails: ['trail-lines'],
 };
@@ -48,7 +49,7 @@ export function satelliteStyle(config: MapConfig): StyleSpecification {
   } as StyleSpecification;
 }
 
-export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapConfig): void {
+export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
   if (map.getLayer('incident-point')) return;
   const sources = [
     'site-structures',
@@ -64,6 +65,7 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     'cameras',
     'trails',
     'zones',
+    'zone-labels',
     'pins',
     'media',
   ];
@@ -120,13 +122,19 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     type: 'fill',
     source: 'zones',
     filter: ['==', ['geometry-type'], 'Polygon'],
-    paint: { 'fill-color': ['coalesce', ['get', 'color'], '#38bdf8'], 'fill-opacity': 0.18 },
+    paint: {
+      'fill-color': ['coalesce', ['get', 'color'], '#38bdf8'],
+      'fill-opacity': ['case', ['==', ['get', 'category'], 'no_go'], 0.28, 0.16],
+    },
   });
   map.addLayer({
     id: 'zone-line',
     type: 'line',
     source: 'zones',
-    paint: { 'line-color': ['coalesce', ['get', 'color'], '#38bdf8'], 'line-width': 2 },
+    paint: {
+      'line-color': ['coalesce', ['get', 'color'], '#38bdf8'],
+      'line-width': ['case', ['==', ['get', 'category'], 'no_go'], 4, 2.5],
+    },
   });
   map.addLayer({
     id: 'camera-fill',
@@ -374,15 +382,40 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     paint: halo,
   });
   map.addLayer({
+    id: 'zone-labels',
+    type: 'symbol',
+    source: 'zone-labels',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': font,
+      'text-size': 13,
+      'text-allow-overlap': false,
+    },
+    paint: halo,
+  });
+  map.addLayer({
     id: 'pin-circles',
     type: 'circle',
     source: 'pins',
     paint: {
-      'circle-radius': 6,
-      'circle-color': '#f59e0b',
+      'circle-radius': ['case', ['has', 'category'], 11, 6],
+      'circle-color': ['coalesce', ['get', 'color'], '#f59e0b'],
       'circle-stroke-width': 2,
       'circle-stroke-color': '#0b1220',
     },
+  });
+  map.addLayer({
+    id: 'pin-glyphs',
+    type: 'symbol',
+    source: 'pins',
+    filter: ['has', 'category'],
+    layout: {
+      'text-field': ['coalesce', ['get', 'glyph'], ''],
+      'text-font': font,
+      'text-size': 12,
+      'text-allow-overlap': true,
+    },
+    paint: { 'text-color': '#0b1220' },
   });
   map.addLayer({
     id: 'pin-labels',

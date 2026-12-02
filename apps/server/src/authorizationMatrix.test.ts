@@ -1,3 +1,5 @@
+import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
+import type { IncidentProjectionManager } from './realtime/projections.js';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import Fastify, { type HTTPMethods } from 'fastify';
@@ -62,6 +64,8 @@ const routeContracts: RouteContract[] = [
   { method: 'POST', url: '/api/incidents/:id/drones/stream/stop', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/join-metric' },
   { method: 'POST', url: '/api/incidents/:id/positions' },
+  { method: 'POST', url: '/api/incidents/:id/annotations' },
+  { method: 'DELETE', url: '/api/incidents/:id/annotations/:annotationId' },
   { method: 'POST', url: '/api/incidents/:id/snapshots' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
 ];
@@ -104,6 +108,7 @@ function urlFor(template: string, incidentId: string): string {
     participantId: fieldParticipantId,
     droneId: '33333333-3333-4333-8333-333333333301',
     siteId: 'chemical-site',
+    annotationId: '5f0d1c2e-7a3b-4c8d-9e1f-2a3b4c5d6e7f',
   };
   return template.replace(/:([A-Za-z]+)/g, (_match, key: string) => {
     const value = params[key];
@@ -163,12 +168,16 @@ function createAuthorizationApp() {
       url: route.url,
     });
   });
-  registerApiRoutes(app, config, prisma, {
-    append: vi.fn(),
+  const eventStore = {
+    append: vi.fn(async () => ({ seq: 1 })),
     emitter: new EventEmitter(),
-  } as unknown as EventStore);
+  } as unknown as EventStore;
+  registerApiRoutes(app, config, prisma, eventStore);
+  registerAnnotationRoutes(app, prisma, eventStore, {
+    getOrLoad: vi.fn(async () => ({ annotations: {} })),
+  } as unknown as IncidentProjectionManager);
 
-  return { app, prisma, registeredRoutes, sessionFindFirst, droneFindMany };
+  return { app, prisma, registeredRoutes, sessionFindFirst, droneFindMany, eventStore };
 }
 
 describe('incident authorization matrix', () => {
@@ -217,6 +226,42 @@ describe('incident authorization matrix', () => {
       });
       expect(response.statusCode, route.key).toBe(403);
     }
+  });
+
+  it('refuses no-go zones from field participants with 403 and accepts them from the owner', async () => {
+    const zone = {
+      kind: 'polygon',
+      category: 'no_go',
+      label: 'No entry — collapse risk',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-121.9, 37.4],
+            [-121.9, 37.401],
+            [-121.899, 37.401],
+            [-121.9, 37.4],
+          ],
+        ],
+      },
+    };
+    const field = await built.app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentAId}/annotations`,
+      headers: { authorization: `Bearer ${fieldToken}` },
+      payload: zone,
+    });
+    expect(field.statusCode).toBe(403);
+    expect(field.json().message).toMatch(/owners and commanders/);
+
+    const owner = await built.app.inject({
+      method: 'POST',
+      url: `/api/incidents/${incidentAId}/annotations`,
+      headers: { authorization: `Bearer ${sessionAToken}` },
+      payload: zone,
+    });
+    expect(owner.statusCode).toBe(201);
+    expect(owner.json().annotation).toMatchObject({ callsign: 'Z-1', version: 1 });
   });
 
   it('rejects field participants on every owner-only route', async () => {

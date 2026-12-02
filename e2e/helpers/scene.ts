@@ -309,3 +309,59 @@ export async function setPageVisibility(page: Page, state: 'visible' | 'hidden')
     document.dispatchEvent(new Event('visibilitychange'));
   }, state);
 }
+
+type MapCanvas = HTMLElement & {
+  map?: {
+    project: (lngLat: [number, number]) => { x: number; y: number };
+    querySourceFeatures: (source: string) => Array<{
+      geometry: { type: string; coordinates: unknown };
+      properties: Record<string, unknown>;
+    }>;
+    jumpTo: (options: { center?: [number, number]; zoom?: number }) => void;
+  };
+};
+
+/** Click (or right-click) the map at a geographic point. */
+export async function clickMapAt(
+  page: Page,
+  point: { lat: number; lng: number },
+  options: { button?: 'left' | 'right' } = {},
+): Promise<void> {
+  const canvas = page.locator('.incident-map-canvas');
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Map has no size');
+  const pixel = await page.evaluate((target) => {
+    const element = document.querySelector('.incident-map-canvas') as MapCanvas | null;
+    return element?.map?.project([target.lng, target.lat]) ?? null;
+  }, point);
+  if (!pixel) throw new Error('Could not project the point onto the map');
+  await page.mouse.click(box.x + pixel.x, box.y + pixel.y, options);
+}
+
+/** Centre the map on a point at a zoom level. */
+export async function centreMap(page: Page, point: { lat: number; lng: number }, zoom = 18) {
+  await page.evaluate(
+    ({ point, zoom }) => {
+      const element = document.querySelector('.incident-map-canvas') as MapCanvas | null;
+      element?.map?.jumpTo({ center: [point.lng, point.lat], zoom });
+    },
+    { point, zoom },
+  );
+  await wait(600);
+}
+
+/** Feature properties in a map source (unique by annotation id when present). */
+export async function sourceProperties(page: Page, source: string) {
+  return page.evaluate((id) => {
+    const element = document.querySelector('.incident-map-canvas') as MapCanvas | null;
+    const seen = new Set<string>();
+    return (element?.map?.querySourceFeatures(id) ?? [])
+      .map((feature) => feature.properties)
+      .filter((properties) => {
+        const key = String(properties.annotationId ?? JSON.stringify(properties));
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }, source);
+}

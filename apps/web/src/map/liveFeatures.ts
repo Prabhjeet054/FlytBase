@@ -1,3 +1,4 @@
+import { annotationFeatures } from '../annotations/annotationModel';
 import {
   computeFreshness,
   formatAgeWords,
@@ -91,20 +92,22 @@ export function trailFeatures(drones: readonly DroneMapPosition[], now: number):
 export function zoneFeatures(annotations: readonly AnnotationState[]): {
   zones: MapFeature[];
   pins: MapFeature[];
+  labels: MapFeature[];
   incidentArea: MapFeature[];
 } {
-  const zones: MapFeature[] = [];
-  const pins: MapFeature[] = [];
-  const incidentArea: MapFeature[] = [];
-  for (const annotation of annotations) {
-    if (annotation.status !== 'active') continue;
-    const feature = annotationFeature(annotation);
-    if (!feature) continue;
-    if (annotation.category === 'incident_area') incidentArea.push(feature);
-    else if (feature.geometry.type === 'Point') pins.push(feature);
-    else zones.push(feature);
-  }
-  return { zones, pins, incidentArea };
+  const active = annotations.filter((annotation) => annotation.status === 'active');
+  const incidentIds = new Set(
+    active.filter((annotation) => annotation.category === 'incident_area').map((item) => item.id),
+  );
+  const layers = annotationFeatures(active);
+  const isIncidentArea = (feature: MapFeature) =>
+    incidentIds.has(String(feature.properties.annotationId));
+  return {
+    zones: [...layers.areas, ...layers.lines].filter((feature) => !isIncidentArea(feature)),
+    pins: layers.points,
+    labels: layers.labels.filter((feature) => !isIncidentArea(feature)),
+    incidentArea: layers.areas.filter(isIncidentArea),
+  };
 }
 
 export function messagePins(messages: IncidentState['messages']): MapFeature[] {
@@ -165,60 +168,6 @@ export function incidentPoint(lat: number, lng: number): MapFeature {
   };
 }
 
-function annotationFeature(annotation: AnnotationState): MapFeature | null {
-  const geometry = annotation.geometry;
-  if (annotation.kind === 'circle' && geometry.type === 'Point') {
-    const radius = annotation.style?.radiusM ?? 40;
-    const lng = geometry.coordinates[0] ?? 0;
-    const lat = geometry.coordinates[1] ?? 0;
-    return {
-      id: annotation.id,
-      geometry: { type: 'Polygon', coordinates: [circleRing(lng, lat, radius)] },
-      properties: { label: annotation.label, color: annotation.style?.color ?? '#38bdf8' },
-    };
-  }
-  if (geometry.type === 'Point') {
-    return {
-      id: annotation.id,
-      geometry: {
-        type: 'Point',
-        coordinates: [geometry.coordinates[0] ?? 0, geometry.coordinates[1] ?? 0],
-      },
-      properties: { label: annotation.label },
-    };
-  }
-  if (geometry.type === 'LineString') {
-    return {
-      id: annotation.id,
-      geometry: {
-        type: 'LineString',
-        coordinates: geometry.coordinates.map((position) => [position[0] ?? 0, position[1] ?? 0]),
-      },
-      properties: { label: annotation.label, color: annotation.style?.color ?? '#38bdf8' },
-    };
-  }
-  return {
-    id: annotation.id,
-    geometry: {
-      type: 'Polygon',
-      coordinates: geometry.coordinates.map((ring) =>
-        ring.map((position) => [position[0] ?? 0, position[1] ?? 0] as [number, number]),
-      ),
-    },
-    properties: { label: annotation.label, color: annotation.style?.color ?? '#38bdf8' },
-  };
-}
-
-function circleRing(lng: number, lat: number, radiusM: number): [number, number][] {
-  const ring: [number, number][] = [];
-  const latScale = radiusM / 111_320;
-  const lngScale = radiusM / (111_320 * Math.cos((lat * Math.PI) / 180));
-  for (let step = 0; step <= 24; step += 1) {
-    const angle = (step / 24) * Math.PI * 2;
-    ring.push([lng + Math.sin(angle) * lngScale, lat + Math.cos(angle) * latScale]);
-  }
-  return ring;
-}
 
 /** Short GPS track per person (last five minutes), oldest point first. */
 export function personTrailFeatures(

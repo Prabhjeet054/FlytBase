@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
 import type { IncidentEvent } from '@lir/shared';
 import { z } from 'zod';
+import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
 import { registerApiRoutes } from './apiRoutes.js';
 import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
@@ -114,6 +115,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     () => scheduler,
     () => csi,
   );
+  registerAnnotationRoutes(app, prisma, eventStore, projections);
 
   app.get('/health', async (_request, reply) => {
     try {

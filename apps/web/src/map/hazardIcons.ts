@@ -1,4 +1,5 @@
-export function addHazardIcons(map: import('maplibre-gl').Map): void {
+import type { Map as MapLibreMap } from 'maplibre-gl';
+export function addHazardIcons(map: MapLibreMap): void {
   const icons: Array<[string, string, boolean]> = [
     ['hazard-hydrant', '#38bdf8', false],
     ['hazard-valve', '#f59e0b', false],
