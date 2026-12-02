@@ -26,6 +26,9 @@ export interface VideoFrameContainerProps {
   sample?: FreshnessSample | null;
   state?: FreshnessState;
   ageMs?: number | null;
+  pausedForBandwidth?: boolean;
+  pausedMessage?: string;
+  onRequestStill?: () => void;
   className?: string;
   children: ReactNode;
 }
@@ -38,6 +41,9 @@ export function VideoFrameContainer({
   sample,
   state: explicitState,
   ageMs: explicitAgeMs,
+  pausedForBandwidth = false,
+  pausedMessage = 'Video paused to save bandwidth — tap to load a still',
+  onRequestStill,
   className,
   children,
 }: VideoFrameContainerProps) {
@@ -50,7 +56,9 @@ export function VideoFrameContainer({
   const effectiveAgeMs = explicitAgeMs !== undefined ? explicitAgeMs : computed.ageMs;
 
   let bannerText: string | null = null;
-  if (effectiveState === 'delayed') {
+  if (pausedForBandwidth && effectiveState !== 'disconnected') {
+    bannerText = pausedMessage;
+  } else if (effectiveState === 'delayed') {
     bannerText = `DELAYED ${formatCompactDuration(effectiveAgeMs)}`;
   } else if (effectiveState === 'stale') {
     bannerText = `FROZEN — last frame ${formatCompactDuration(effectiveAgeMs)} ago`;
@@ -58,23 +66,45 @@ export function VideoFrameContainer({
     bannerText = 'NO SIGNAL';
   }
 
+  const showOverlay = (pausedForBandwidth || effectiveState !== 'live') && Boolean(bannerText);
+
   return (
     <div
-      className={`video-frame-container video-frame-${effectiveState} ${className ?? ''}`.trim()}
+      className={`video-frame-container video-frame-${effectiveState} ${pausedForBandwidth ? 'video-frame-paused' : ''} ${className ?? ''}`.trim()}
       data-freshness={effectiveState}
     >
       <div className="video-frame-media">{children}</div>
-      {effectiveState !== 'live' && bannerText && (
-        <div className={`video-frame-overlay video-frame-overlay-${effectiveState}`} role="status">
-          {effectiveState === 'stale' && <div className="video-frame-stripes" aria-hidden="true" />}
-          <span className="video-frame-banner">
-            {effectiveState === 'delayed' && <Icon name="clock" size={13} />}
-            {effectiveState === 'stale' && <Icon name="hourglass" size={13} />}
-            {(effectiveState === 'disconnected' || effectiveState === 'unavailable') && (
-              <Icon name="brokenLink" size={13} />
-            )}
-            <span>{bannerText}</span>
-          </span>
+      {showOverlay && bannerText && (
+        <div
+          className={`video-frame-overlay video-frame-overlay-${pausedForBandwidth ? 'paused' : effectiveState}`}
+          role="status"
+        >
+          {(effectiveState === 'stale' || pausedForBandwidth) && (
+            <div className="video-frame-stripes" aria-hidden="true" />
+          )}
+          {pausedForBandwidth && effectiveState !== 'disconnected' && onRequestStill ? (
+            <button
+              type="button"
+              className="video-frame-banner video-frame-still-button"
+              onClick={onRequestStill}
+            >
+              <Icon name="camera" size={13} />
+              <span>{bannerText}</span>
+            </button>
+          ) : (
+            <span className="video-frame-banner">
+              {effectiveState === 'delayed' && !pausedForBandwidth && (
+                <Icon name="clock" size={13} />
+              )}
+              {effectiveState === 'stale' && !pausedForBandwidth && (
+                <Icon name="hourglass" size={13} />
+              )}
+              {(effectiveState === 'disconnected' || effectiveState === 'unavailable') &&
+                !pausedForBandwidth && <Icon name="brokenLink" size={13} />}
+              {pausedForBandwidth && <Icon name="camera" size={13} />}
+              <span>{bannerText}</span>
+            </span>
+          )}
         </div>
       )}
     </div>

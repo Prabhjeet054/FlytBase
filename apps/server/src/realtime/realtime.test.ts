@@ -10,7 +10,7 @@ import {
 } from '@lir/shared';
 import type { PrismaClient } from '@prisma/client';
 import { io as connectSocket } from 'socket.io-client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
 import type { EventStore } from '../events/eventStore.js';
@@ -404,7 +404,9 @@ describe('server realtime protocol', () => {
 
     const messageEvents = harness.events.filter((e) => e.type === 'message.sent');
     expect(messageEvents).toHaveLength(1);
-    expect(broadcastSeqs).toContain(ack1.ok ? ack1.seq : -1);
+    await vi.waitFor(() => {
+      expect(broadcastSeqs).toContain(ack1.ok ? ack1.seq : -1);
+    });
 
     // Field role cannot create a no_go annotation
     const forbiddenReply = await emitCommand({

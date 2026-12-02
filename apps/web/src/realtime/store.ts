@@ -38,6 +38,19 @@ export interface GapRange {
   actualSeq: number;
 }
 
+export interface ReceivedVideoFrameState {
+  droneId: string;
+  capturedAt: number;
+  receivedAt: number;
+  frameId?: string;
+  variant?: 'full' | 'thumbnail' | 'still';
+  data?: string;
+  frameCount: number;
+  recentArrivalTimes: number[];
+}
+
+const VIDEO_FPS_WINDOW_MS = 3_000;
+
 export interface RealtimeStoreState {
   incidentId: string | null;
   incidentState: IncidentState;
@@ -60,9 +73,28 @@ export interface RealtimeStoreState {
     clockOffsetMs: number;
   }) => void;
   applySnapshot: (state: IncidentState, lastSeq: number) => void;
-  applyEvent: (event: IncidentEvent) => { gap: GapRange | null };
+  applyEvent: (
+    event: IncidentEvent,
+    options?: { thinnedSeqs?: Set<number> },
+  ) => { gap: GapRange | null };
   applyEventsBatch: (events: IncidentEvent[]) => { gap: GapRange | null };
   applyPresenceDeltas: (deltas: PresenceDeltaItem[]) => void;
+  pausedVideoByDrone: Record<string, { message: string; canRequestStill: boolean }>;
+  videoFramesByDrone: Record<string, ReceivedVideoFrameState>;
+  setVideoPaused: (
+    droneId: string,
+    paused: { message: string; canRequestStill: boolean } | null,
+  ) => void;
+  recordVideoFrame: (
+    frame: {
+      droneId: string;
+      capturedAt?: number;
+      frameId?: string;
+      variant?: 'full' | 'thumbnail' | 'still';
+      data?: string;
+    },
+    receivedAt?: number,
+  ) => void;
   setOutbox: (commands: OutboxCommand[]) => void;
   markCommandSending: (command: OutboxCommand) => void;
   markCommandSent: (clientId: string, seq: number) => void;
@@ -95,6 +127,8 @@ export function createRealtimeStore() {
     outbox: [],
     commandStatuses: {},
     presenceMeta: {},
+    pausedVideoByDrone: {},
+    videoFramesByDrone: {},
 
     reset: (incidentId = null) =>
       set({
@@ -110,6 +144,8 @@ export function createRealtimeStore() {
         outbox: [],
         commandStatuses: {},
         presenceMeta: {},
+        pausedVideoByDrone: {},
+        videoFramesByDrone: {},
       }),
 
     setConnectionState: (connectionState, quality) =>
@@ -130,8 +166,60 @@ export function createRealtimeStore() {
       });
     },
 
-    applyEvent: (event) => {
-      const current = get().incidentState;
+    setVideoPaused: (droneId, paused) =>
+      set((state) => {
+        const next = { ...state.pausedVideoByDrone };
+        if (paused === null) {
+          delete next[droneId];
+        } else {
+          next[droneId] = paused;
+        }
+        return { pausedVideoByDrone: next };
+      }),
+
+    recordVideoFrame: (frame, receivedAt = Date.now()) =>
+      set((state) => {
+        const prev = state.videoFramesByDrone[frame.droneId];
+        const cutoff = receivedAt - VIDEO_FPS_WINDOW_MS;
+        const recentArrivalTimes = [
+          ...(prev?.recentArrivalTimes ?? []).filter((ts) => ts >= cutoff),
+          receivedAt,
+        ];
+        return {
+          videoFramesByDrone: {
+            ...state.videoFramesByDrone,
+            [frame.droneId]: {
+              droneId: frame.droneId,
+              capturedAt: typeof frame.capturedAt === 'number' ? frame.capturedAt : receivedAt,
+              receivedAt,
+              frameId: frame.frameId,
+              variant: frame.variant,
+              data: frame.data,
+              frameCount: (prev?.frameCount ?? 0) + 1,
+              recentArrivalTimes,
+            },
+          },
+        };
+      }),
+
+    applyEvent: (event, options) => {
+      let current = get().incidentState;
+      const thinnedSeqs = options?.thinnedSeqs;
+      if (thinnedSeqs && event.seq > current.lastSeq + 1) {
+        let canSkip = true;
+        for (let missing = current.lastSeq + 1; missing < event.seq; missing += 1) {
+          if (!thinnedSeqs.has(missing)) {
+            canSkip = false;
+            break;
+          }
+        }
+        if (canSkip) {
+          for (let missing = current.lastSeq + 1; missing < event.seq; missing += 1) {
+            thinnedSeqs.delete(missing);
+          }
+          current = { ...current, lastSeq: event.seq - 1 };
+        }
+      }
       try {
         const next = reduce(current, event);
         if (next !== current) {

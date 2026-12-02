@@ -8,6 +8,9 @@ export interface ParsedHeartbeat {
   charging?: boolean;
   networkType?: string;
   visibility?: 'visible' | 'hidden';
+  downlinkMbps?: number;
+  rttMs?: number;
+  quality?: 'good' | 'poor' | 'bad' | 'very_bad' | 'offline';
 }
 
 export interface PresenceDelta {
@@ -27,6 +30,9 @@ const heartbeatSchema = z
     charging: z.boolean().optional(),
     networkType: z.string().min(1).max(32).optional(),
     visibility: z.enum(['visible', 'hidden']).optional(),
+    downlinkMbps: z.number().nonnegative().nullable().optional(),
+    rttMs: z.number().nonnegative().nullable().optional(),
+    quality: z.enum(['good', 'poor', 'bad', 'very_bad', 'offline']).optional(),
   })
   .passthrough();
 
@@ -46,6 +52,11 @@ export function parseHeartbeatPayload(payload: unknown): ParsedHeartbeat {
     ...(parsed.data.charging !== undefined ? { charging: parsed.data.charging } : {}),
     ...(parsed.data.networkType !== undefined ? { networkType: parsed.data.networkType } : {}),
     ...(parsed.data.visibility !== undefined ? { visibility: parsed.data.visibility } : {}),
+    ...(typeof parsed.data.downlinkMbps === 'number'
+      ? { downlinkMbps: parsed.data.downlinkMbps }
+      : {}),
+    ...(typeof parsed.data.rttMs === 'number' ? { rttMs: parsed.data.rttMs } : {}),
+    ...(parsed.data.quality !== undefined ? { quality: parsed.data.quality } : {}),
   };
 }
 

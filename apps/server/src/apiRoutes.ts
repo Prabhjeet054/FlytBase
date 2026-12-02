@@ -29,6 +29,7 @@ import {
 import type { Config } from './config.js';
 import type { EventStore } from './events/eventStore.js';
 import { recordPosition } from './positions/recordPosition.js';
+import type { PrioritySendScheduler } from './realtime/scheduler.js';
 import { getSite, listSites } from './sites.js';
 
 const loginBodySchema = z.object({ passcode: z.string().min(1).max(256) });
@@ -89,6 +90,20 @@ const assignTeamBodySchema = z
   .strict();
 const assignRoleBodySchema = z
   .object({ role: z.enum(['commander', 'operator', 'field', 'remote', 'observer']) })
+  .strict();
+const startDroneStreamBodySchema = z
+  .object({
+    droneId: z.string().uuid().optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(80).optional(),
+    fps: z.number().min(1).max(10).default(5),
+    frameBytes: z.number().int().min(256).max(32_768).default(2_500),
+  })
+  .strict();
+const stopDroneStreamBodySchema = z
+  .object({
+    droneId: z.string().uuid().optional(),
+  })
   .strict();
 const endIncidentBodySchema = z.object({ confirmation: z.literal('END') }).strict();
 const createHandoverBodySchema = z
@@ -246,12 +261,46 @@ function hashJoinCode(secret: string, code: string): string {
   return createHmac('sha256', secret).update(code).digest('hex');
 }
 
+function buildSyntheticVideoFrameData(label: string, targetBytes: number): string {
+  const header = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#101828"/><text x="16" y="34" fill="#34d399" font-family="monospace" font-size="14">${label}</text>`;
+  const footer = '</svg>';
+  const prefix = `data:image/svg+xml;utf8,${encodeURIComponent(header)}`;
+  const suffix = encodeURIComponent(footer);
+  const paddingLength = Math.max(0, targetBytes - prefix.length - suffix.length - 12);
+  const comment =
+    paddingLength > 0 ? encodeURIComponent(`<!--${'a'.repeat(paddingLength)}-->`) : '';
+  return `${prefix}${comment}${suffix}`;
+}
+
 export function registerApiRoutes(
   app: FastifyInstance,
   config: Config,
   prisma: PrismaClient,
   eventStore: EventStore,
+  getScheduler?: () => PrioritySendScheduler | undefined,
 ): void {
+  const activeDroneStreams = new Map<string, ReturnType<typeof setInterval>>();
+
+  const stopIncidentStreams = (incidentId: string, specificDroneId?: string) => {
+    for (const [key, timer] of activeDroneStreams.entries()) {
+      if (
+        specificDroneId
+          ? key === `${incidentId}:${specificDroneId}`
+          : key.startsWith(`${incidentId}:`)
+      ) {
+        clearInterval(timer);
+        activeDroneStreams.delete(key);
+      }
+    }
+  };
+
+  app.addHook('onClose', () => {
+    for (const timer of activeDroneStreams.values()) {
+      clearInterval(timer);
+    }
+    activeDroneStreams.clear();
+  });
+
   app.post('/api/ops/login', async (request, reply) => {
     const parsed = loginBodySchema.safeParse(request.body);
     if (!parsed.success) {
@@ -590,6 +639,7 @@ export function registerApiRoutes(
         }
         throw error;
       }
+      stopIncidentStreams(id);
       return {
         incident: {
           ...toIncident(authorization.incident),
@@ -1409,6 +1459,126 @@ export function registerApiRoutes(
       }
       const events = await eventStore.list(request.params.id, { limit: 1000 });
       return { events, serverTime: Date.now() };
+    },
+  });
+
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/realtime-stats', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+    handler: async (request, reply) => {
+      if (!request.incidentSession) {
+        return reply.code(401).send({ message: 'Incident session required.' });
+      }
+      return {
+        sockets: getScheduler?.()?.getIncidentStats(request.params.id) ?? [],
+        serverTime: Date.now(),
+      };
+    },
+  });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/drones/stream/start', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const parsed = startDroneStreamBodySchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ message: 'Provide valid drone stream options.' });
+      }
+
+      const { id } = request.params;
+      const droneId = parsed.data.droneId ?? randomUUID();
+      const name = parsed.data.name ?? 'UAV 02';
+      const model = parsed.data.model ?? 'Simulator Matrice';
+      const { fps, frameBytes } = parsed.data;
+      const now = Date.now();
+      const actor = { kind: 'participant' as const, id: authorization.participant.id };
+
+      const existingAssignment = await prisma.incidentDrone.findUnique({
+        where: { incidentId_droneId: { incidentId: id, droneId } },
+      });
+
+      await prisma.$transaction(async (tx) => {
+        await tx.drone.upsert({
+          where: { id: droneId },
+          create: {
+            id: droneId,
+            name,
+            model,
+            source: 'simulator',
+            capabilities: ['video', 'telemetry'],
+            status: 'airborne',
+            lastTelemetryAt: BigInt(now),
+          },
+          update: {
+            name,
+            model,
+            status: 'airborne',
+            lastTelemetryAt: BigInt(now),
+          },
+        });
+        await tx.incidentDrone.upsert({
+          where: { incidentId_droneId: { incidentId: id, droneId } },
+          create: { incidentId: id, droneId, attachedAt: BigInt(now) },
+          update: { detachedAt: null },
+        });
+      });
+
+      if (!existingAssignment || existingAssignment.detachedAt !== null) {
+        await eventStore.append(id, 'drone.registered', actor, now, {
+          id: droneId,
+          name,
+          model,
+          source: 'simulator',
+          capabilities: ['video', 'telemetry'],
+          status: 'airborne',
+          lastTelemetryAt: now,
+        });
+      }
+      await eventStore.append(id, 'drone.stream.state', actor, now, {
+        droneId,
+        state: 'live',
+      });
+
+      stopIncidentStreams(id, droneId);
+
+      let frameCounter = 0;
+      const pushFrame = () => {
+        const scheduler = getScheduler?.();
+        if (!scheduler) return;
+        frameCounter += 1;
+        const capturedAt = Date.now();
+        scheduler.enqueueVideoFrame(id, {
+          droneId,
+          capturedAt,
+          frameId: `${droneId}:${frameCounter}`,
+          data: buildSyntheticVideoFrameData(`${name} #${frameCounter}`, frameBytes),
+          thumbnailData: buildSyntheticVideoFrameData(`${name} thumb #${frameCounter}`, 240),
+          width: 320,
+          height: 180,
+        });
+      };
+
+      pushFrame();
+      const intervalMs = Math.max(100, Math.round(1_000 / fps));
+      const timer = setInterval(pushFrame, intervalMs);
+      activeDroneStreams.set(`${id}:${droneId}`, timer);
+
+      return { droneId, name, fps, frameBytes, started: true };
+    },
+  });
+
+  app.post<{ Params: { id: string } }>('/api/incidents/:id/drones/stream/stop', {
+    preHandler: [requireIncidentSession('id', prisma), requireRole('owner', 'operator')],
+    handler: async (request, reply) => {
+      const authorization = request.incidentSession;
+      if (!authorization) return reply.code(401).send({ message: 'Incident session required.' });
+      const parsed = stopDroneStreamBodySchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ message: 'Provide a valid droneId.' });
+      }
+      const { id } = request.params;
+      stopIncidentStreams(id, parsed.data.droneId);
+      return { stopped: true };
     },
   });
 

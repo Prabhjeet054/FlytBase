@@ -69,8 +69,8 @@ class FakeSocket implements RealtimeSocketLike {
     this.emitter.emit('disconnect');
   }
 
-  serverEmit(event: string, payload: unknown) {
-    this.emitter.emit(event, payload);
+  serverEmit(event: string, ...args: unknown[]) {
+    this.emitter.emit(event, ...args);
   }
 
   simulateDrop() {
@@ -324,6 +324,8 @@ describe('RealtimeClient', () => {
       expect(heartbeats[0]?.args[0]).toMatchObject({
         networkType: '4g',
         visibility: 'visible',
+        downlinkMbps: 12,
+        quality: 'good',
       });
 
       // Advance to 30s -> periodic clock ping fires
@@ -363,6 +365,33 @@ describe('RealtimeClient', () => {
       expect(client.state.participants[ownerId]?.lastSeenAt).toBe(99_000);
       expect(client.state.participants[ownerId]?.battery).toBe(76);
       expect(store.getState().presenceMeta[ownerId]?.networkType).toBe('4g');
+
+      // Server P0 ack callback + thinned seq advancement
+      const p0Ack = vi.fn();
+      fakeSocket.serverEmit(
+        'incident-event',
+        makeEvent(2, 'incident.updated', { title: 'Updated' }),
+        p0Ack,
+      );
+      expect(p0Ack).toHaveBeenCalledWith({ ok: true });
+
+      const fetchesBefore = fakeSocket.emitted.filter((e) => e.event === 'events.fetch').length;
+      fakeSocket.serverEmit('incident-event.thinned', { seqs: [3] });
+      fakeSocket.serverEmit(
+        'incident-event',
+        makeEvent(4, 'position.sampled', {
+          participantId: ownerId,
+          lat: 37.45,
+          lng: -121.95,
+          capturedAt: 4_000,
+          receivedAt: 4_010,
+        }),
+      );
+      expect(fakeSocket.emitted.filter((e) => e.event === 'events.fetch').length).toBe(
+        fetchesBefore,
+      );
+      expect(client.state.lastSeq).toBe(4);
+      expect(client.state.participants[ownerId]?.position?.lat).toBe(37.45);
 
       client.disconnect();
     } finally {

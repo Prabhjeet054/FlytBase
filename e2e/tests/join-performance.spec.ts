@@ -1,5 +1,5 @@
 import { devices, expect, test, type Browser, type Page } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createIncidentAsOperator } from '../helpers/incident.js';
 import { setNetwork, type NetworkProfile } from '../helpers/network.js';
@@ -139,10 +139,21 @@ test('Pixel 7 join stays fast and supports denied location, reload, and radio co
   await expect(codePage.locator('.mobile-status-bar').getByText(incidentTitle)).toBeVisible();
 
   await mkdir(dirname(metricsPath), { recursive: true });
+  let existingMetrics: Record<string, unknown> = {};
+  try {
+    const raw = await readFile(metricsPath, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      existingMetrics = parsed as Record<string, unknown>;
+    }
+  } catch {
+    existingMetrics = {};
+  }
   await writeFile(
     metricsPath,
     `${JSON.stringify(
       {
+        ...existingMetrics,
         generatedAt: new Date().toISOString(),
         project: testInfo.project.name,
         measurements: measurements.map((measurement) => ({

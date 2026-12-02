@@ -4,6 +4,7 @@ import { useFreshness } from '../hooks/useFreshness';
 import { useRealtimeStore } from '../realtime';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon } from './Icon';
+import { VideoFrameContainer } from './VideoFrameOverlay';
 
 interface MergedDroneView {
   id: string;
@@ -52,9 +53,23 @@ function TelemetryFieldRow({
   );
 }
 
-function DroneCard({ drone }: { drone: MergedDroneView }) {
+function DroneCard({
+  drone,
+  onRequestStill,
+}: {
+  drone: MergedDroneView;
+  onRequestStill?: (droneId: string) => void;
+}) {
   const rt = drone.realtime;
   const attached = rt ? rt.attached : drone.attached;
+  const pausedState = useRealtimeStore((state) => state.pausedVideoByDrone[drone.id]);
+  const videoFrame = useRealtimeStore((state) => state.videoFramesByDrone[drone.id]);
+  // Re-evaluates every 1s via useFreshness hooks below so stale frame timestamps age out
+  const frameWindowCutoff = Date.now() - 3_000;
+  const recentWindowCount = videoFrame
+    ? videoFrame.recentArrivalTimes.filter((ts) => ts >= frameWindowCutoff).length
+    : 0;
+  const recentWindowFps = Math.round((recentWindowCount / 3) * 100) / 100;
 
   const positionFreshness = useFreshness(
     'dronePosition',
@@ -72,8 +87,15 @@ function DroneCard({ drone }: { drone: MergedDroneView }) {
         },
   );
 
-  const videoSample =
-    rt && rt.streamState !== 'unavailable' && rt.streamStateUpdatedAt !== undefined
+  const videoSample = videoFrame
+    ? {
+        capturedAt: videoFrame.capturedAt,
+        receivedAt: videoFrame.receivedAt,
+        sourceConnected: attached && rt?.streamState !== 'disconnected',
+        exists: true,
+        removed: !attached,
+      }
+    : rt && rt.streamState !== 'unavailable' && rt.streamStateUpdatedAt !== undefined
       ? {
           capturedAt: rt.streamStateUpdatedAt,
           receivedAt: rt.streamStateUpdatedAt,
@@ -169,11 +191,52 @@ function DroneCard({ drone }: { drone: MergedDroneView }) {
           ))}
         </div>
       )}
+
+      {(videoFrame || pausedState) && (
+        <div
+          className="drone-video-preview"
+          data-video-drone-id={drone.id}
+          data-video-fps={String(pausedState ? 0 : recentWindowFps)}
+          data-video-frames={String(videoFrame?.frameCount ?? 0)}
+          data-video-mode={pausedState ? 'paused' : (videoFrame?.variant ?? 'full')}
+        >
+          <VideoFrameContainer
+            sample={videoSample}
+            pausedForBandwidth={Boolean(pausedState)}
+            pausedMessage={pausedState?.message}
+            onRequestStill={onRequestStill ? () => onRequestStill(drone.id) : undefined}
+          >
+            {videoFrame?.data ? (
+              <img
+                src={videoFrame.data}
+                alt={`${drone.name} live feed`}
+                className="drone-video-frame-img"
+              />
+            ) : (
+              <div className="drone-video-placeholder">{drone.name} feed</div>
+            )}
+          </VideoFrameContainer>
+          <div className="drone-video-meta">
+            <span>
+              {pausedState
+                ? 'Paused'
+                : `${recentWindowFps.toFixed(2)} fps · ${videoFrame?.variant ?? 'full'}`}
+            </span>
+            <span>{videoFrame?.frameCount ?? 0} frames</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-export function DronesPanel({ drones }: { drones: IncidentDrone[] }) {
+export function DronesPanel({
+  drones,
+  onRequestStill,
+}: {
+  drones: IncidentDrone[];
+  onRequestStill?: (droneId: string) => void;
+}) {
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
   const merged = new Map<string, MergedDroneView>();
 
@@ -219,7 +282,9 @@ export function DronesPanel({ drones }: { drones: IncidentDrone[] }) {
         {droneList.length === 0 ? (
           <p className="panel-empty-state">No drones attached to this incident.</p>
         ) : (
-          droneList.map((drone) => <DroneCard key={drone.id} drone={drone} />)
+          droneList.map((drone) => (
+            <DroneCard key={drone.id} drone={drone} onRequestStill={onRequestStill} />
+          ))
         )}
       </div>
     </section>

@@ -16,6 +16,13 @@ Technical decisions worth remembering.
 - **Alternatives:** Enforcing append-only only in `EventStore`. A soft-delete column. Revoking `UPDATE` and `DELETE` from the database role.
 - **Reason:** Application checks can be skipped by a future query or a console session. The trigger rejects the write inside Postgres, so the log stays immutable even if a caller uses the database directly. Role grants would also block the migration role that owns the table. `TRUNCATE` does not fire row delete triggers, so it is rejected on its own.
 
+### 2026-12-02 — Per-socket priority send scheduler
+
+- **Date:** 2026-12-02
+- **Decision:** Every live Socket.IO push from the server passes through `PrioritySendScheduler` (`apps/server/src/realtime/scheduler.ts`) with priorities `P0..P5` derived from `priorityOf()` in `@lir/shared`. Each connected socket maintains separate P0–P5 queues drained on a 50ms tick within a per-tick byte budget computed from the client's 5-second heartbeat throughput/RTT metrics and Engine.IO `socket.conn.writeBuffer.length`. All events continue to be appended cleanly to Postgres via `EventStore`; only the live push is thinned. P2 positions and P3 telemetry coalesce in-queue by subject (with an `incident-event.thinned` control hint so online clients do not trigger spurious gap refetches). P5 video frames emit over `socket.volatile` and adapt per client (`good`: 5 fps, `poor`: 1 fps, `bad`: thumbnail every 5s, `very_bad`: paused with `"Video paused to save bandwidth — tap to load a still"`). P0 items bypass byte budgets, never coalesce or drop, and retry until acknowledged by the client. Per-socket stats (`queuedBytesByPriority`, `droppedFrames`, `tickBudgetBytes`, `writeBufferLength`, `videoMode`) are exposed via `GET /api/incidents/:id/realtime-stats` for owner/operator debugging and tests.
+- **Alternatives:** Unordered room-wide `io.to(room).emit(...)`. Dropping events before `EventStore` persistence. Refusing telemetry/position updates globally when a single mobile viewer is slow.
+- **Reason:** Slow or buffered mobile links otherwise stall urgent P0/P1 traffic behind bursts of P2 positions, P3 telemetry, and P5 video frames (head-of-line blocking) and risk crashing or timing out sockets. Per-socket prioritization isolates slow viewers from fast viewers while keeping the Postgres event log complete for audit, review, and reconnect catchup.
+
 ## Template
 
 Copy this block for each entry.

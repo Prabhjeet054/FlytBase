@@ -46,6 +46,9 @@ export interface HeartbeatPayload {
   charging?: boolean;
   networkType?: string;
   visibility: 'visible' | 'hidden';
+  downlinkMbps?: number;
+  rttMs?: number;
+  quality?: ConnectionQuality;
 }
 
 interface BatteryManagerLike {
@@ -119,6 +122,7 @@ export class RealtimeClient {
   private synced = false;
   private inFlightCommands = new Set<string>();
   private inFlightRangeFrom: number | null = null;
+  private thinnedSeqs = new Set<number>();
   private eventListeners = new Set<(event: IncidentEvent) => void>();
   private clockSyncTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,6 +132,7 @@ export class RealtimeClient {
   private onOnlineListener: (() => void) | null = null;
   private onOfflineListener: (() => void) | null = null;
   private onVisibilityChangeListener: (() => void) | null = null;
+  private onConnectionChangeListener: (() => void) | null = null;
 
   constructor(options: RealtimeClientOptions) {
     this.incidentId = options.incidentId;
@@ -225,11 +230,15 @@ export class RealtimeClient {
   }
 
   buildHeartbeatPayload(): HeartbeatPayload {
+    const now = this.now();
     const networkType = getNavigatorConnection()?.effectiveType;
     const visibility: 'visible' | 'hidden' =
       typeof document !== 'undefined' && document.visibilityState === 'hidden'
         ? 'hidden'
         : 'visible';
+    const downlinkMbps = this.qualityTracker.getEffectiveDownlinkMbps(now);
+    const rttMs = this.qualityTracker.getRollingRttMs();
+    const quality = this.qualityTracker.evaluateQuality(this.store.getState().connectionState, now);
 
     return {
       ...(this.cachedBattery
@@ -237,7 +246,15 @@ export class RealtimeClient {
         : {}),
       ...(networkType ? { networkType } : {}),
       visibility,
+      ...(downlinkMbps !== null ? { downlinkMbps } : {}),
+      ...(rttMs !== null ? { rttMs } : {}),
+      quality,
     };
+  }
+
+  requestVideoStill(droneId: string): void {
+    if (!this.socket?.connected) return;
+    this.socket.emit('video.still.request', { droneId });
   }
 
   emitHeartbeat(override?: Partial<HeartbeatPayload> & { batteryPercent?: number }): void {
@@ -369,16 +386,78 @@ export class RealtimeClient {
       }
     });
 
-    socket.on('incident-event', (raw: unknown) => {
+    socket.on('incident-event.thinned', (raw: unknown) => {
+      if (typeof raw === 'object' && raw !== null && 'seqs' in raw && Array.isArray(raw.seqs)) {
+        for (const seq of raw.seqs) {
+          if (typeof seq === 'number' && Number.isInteger(seq) && seq > 0) {
+            this.thinnedSeqs.add(seq);
+          }
+        }
+      }
+    });
+
+    socket.on('incident-event', (raw: unknown, ack?: unknown) => {
       this.recordIncomingBytes(raw);
       const event = raw as IncidentEvent;
+      if (typeof ack === 'function') {
+        (ack as (reply: unknown) => void)({ ok: true });
+      }
       if (event.incidentId !== this.incidentId) return;
       for (const listener of this.eventListeners) {
         listener(event);
       }
-      const { gap } = this.store.getState().applyEvent(event);
+      const { gap } = this.store.getState().applyEvent(event, { thinnedSeqs: this.thinnedSeqs });
       if (gap) {
         this.requestMissingRange(gap.expectedSeq);
+      }
+    });
+
+    socket.on('drone.video.paused', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
+      if (
+        typeof raw === 'object' &&
+        raw !== null &&
+        'droneId' in raw &&
+        typeof raw.droneId === 'string' &&
+        'message' in raw &&
+        typeof raw.message === 'string'
+      ) {
+        this.store.getState().setVideoPaused(raw.droneId, {
+          message: raw.message,
+          canRequestStill: 'canRequestStill' in raw ? Boolean(raw.canRequestStill) : true,
+        });
+      }
+    });
+
+    socket.on('drone.video.frame', (raw: unknown) => {
+      this.recordIncomingBytes(raw);
+      if (
+        typeof raw === 'object' &&
+        raw !== null &&
+        'droneId' in raw &&
+        typeof raw.droneId === 'string'
+      ) {
+        const variant =
+          'variant' in raw &&
+          (raw.variant === 'full' || raw.variant === 'thumbnail' || raw.variant === 'still')
+            ? raw.variant
+            : undefined;
+        if (variant !== 'still') {
+          this.store.getState().setVideoPaused(raw.droneId, null);
+        }
+        this.store.getState().recordVideoFrame(
+          {
+            droneId: raw.droneId,
+            capturedAt:
+              'capturedAt' in raw && typeof raw.capturedAt === 'number'
+                ? raw.capturedAt
+                : undefined,
+            frameId: 'frameId' in raw && typeof raw.frameId === 'string' ? raw.frameId : undefined,
+            variant,
+            data: 'data' in raw && typeof raw.data === 'string' ? raw.data : undefined,
+          },
+          this.now(),
+        );
       }
     });
 
@@ -594,6 +673,15 @@ export class RealtimeClient {
       };
       document.addEventListener('visibilitychange', this.onVisibilityChangeListener);
     }
+    const connection = getNavigatorConnection();
+    if (connection?.addEventListener && !this.onConnectionChangeListener) {
+      this.onConnectionChangeListener = () => {
+        this.syncMetricsToStore();
+        this.emitHeartbeat();
+        void this.sendClockPing();
+      };
+      connection.addEventListener('change', this.onConnectionChangeListener);
+    }
   }
 
   private detachNetworkListeners(): void {
@@ -610,6 +698,11 @@ export class RealtimeClient {
     if (typeof document !== 'undefined' && this.onVisibilityChangeListener) {
       document.removeEventListener('visibilitychange', this.onVisibilityChangeListener);
       this.onVisibilityChangeListener = null;
+    }
+    const connection = getNavigatorConnection();
+    if (connection?.removeEventListener && this.onConnectionChangeListener) {
+      connection.removeEventListener('change', this.onConnectionChangeListener);
+      this.onConnectionChangeListener = null;
     }
   }
 }

@@ -396,9 +396,67 @@ export function getIncidentDrones(id: string, sessionToken: string) {
   );
 }
 
+export interface SocketSchedulerStat {
+  socketId: string;
+  incidentId: string;
+  participantId: string;
+  role: string;
+  quality: 'good' | 'poor' | 'bad' | 'very_bad';
+  downlinkMbps: number | null;
+  rttMs: number | null;
+  tickBudgetBytes: number;
+  writeBufferLength: number;
+  queuedBytesByPriority: Record<'P0' | 'P1' | 'P2' | 'P3' | 'P4' | 'P5', number>;
+  queuedCountsByPriority: Record<'P0' | 'P1' | 'P2' | 'P3' | 'P4' | 'P5', number>;
+  pendingP0Acks: number;
+  droppedFrames: number;
+  coalescedItems: number;
+  sentItems: number;
+  sentBytes: number;
+  videoFramesSent: number;
+  recentVideoFps: number;
+  videoMode: '5fps' | '1fps' | 'thumbnail_5s' | 'paused';
+}
+
+export function startDroneStream(
+  id: string,
+  sessionToken: string,
+  options?: { droneId?: string; name?: string; fps?: number; frameBytes?: number },
+) {
+  return request<{
+    droneId: string;
+    name: string;
+    fps: number;
+    frameBytes: number;
+    started: boolean;
+  }>(`/api/incidents/${encodeURIComponent(id)}/drones/stream/start`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${sessionToken}` },
+    body: JSON.stringify(options ?? {}),
+  });
+}
+
+export function stopDroneStream(id: string, sessionToken: string, droneId?: string) {
+  return request<{ stopped: boolean }>(
+    `/api/incidents/${encodeURIComponent(id)}/drones/stream/stop`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify(droneId ? { droneId } : {}),
+    },
+  );
+}
+
 export function getIncidentEvents(id: string, sessionToken: string) {
   return request<{ events: IncidentEvent[]; serverTime: number }>(
     `/api/incidents/${encodeURIComponent(id)}/events`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  );
+}
+
+export function getIncidentRealtimeStats(id: string, sessionToken: string) {
+  return request<{ sockets: SocketSchedulerStat[]; serverTime: number }>(
+    `/api/incidents/${encodeURIComponent(id)}/realtime-stats`,
     { headers: { authorization: `Bearer ${sessionToken}` } },
   );
 }

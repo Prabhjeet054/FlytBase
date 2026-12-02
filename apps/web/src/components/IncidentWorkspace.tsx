@@ -30,6 +30,7 @@ import { Icon, type IconName } from './Icon';
 import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
+import { RealtimeDebugPanel } from './RealtimeDebugPanel';
 import { RealtimeClient, useRealtimeStore, type ConnectionState } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
@@ -134,7 +135,23 @@ const connectionFreshness: Record<ConnectionState, FreshnessState> = {
   offline: 'disconnected',
 };
 
-function FullScreenAlert({ onClose }: { onClose: () => void }) {
+function FullScreenAlert({
+  urgentMessage,
+  incidentTitle,
+  onClose,
+}: {
+  urgentMessage?: { id: string; body: string; senderName: string; createdAt: number };
+  incidentTitle?: string;
+  onClose: () => void;
+}) {
+  const timeText = urgentMessage
+    ? new Date(urgentMessage.createdAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : 'Just now';
+
   return (
     <div
       className="urgent-overlay"
@@ -146,11 +163,16 @@ function FullScreenAlert({ onClose }: { onClose: () => void }) {
         <div className="urgent-symbol">
           <Icon name="alert" size={30} />
         </div>
-        <p className="eyebrow">URGENT MESSAGE · PREVIEW</p>
-        <h2 id="urgent-title">All teams check in now</h2>
-        <p>Operator Alex Morgan sent an urgent message to everyone on this incident.</p>
+        <p className="eyebrow">{urgentMessage ? 'URGENT MESSAGE' : 'URGENT MESSAGE · PREVIEW'}</p>
+        <h2 id="urgent-title">{urgentMessage ? urgentMessage.body : 'All teams check in now'}</h2>
+        <p>
+          {urgentMessage
+            ? `${urgentMessage.senderName} sent an urgent message to everyone on this incident.`
+            : 'Operator Alex Morgan sent an urgent message to everyone on this incident.'}
+        </p>
         <div className="urgent-time">
-          <span className="live-dot" /> Just now · North Ridge Search &amp; Rescue
+          <span className="live-dot" /> {timeText} ·{' '}
+          {incidentTitle ?? 'North Ridge Search & Rescue'}
         </div>
         <button className="button button-light button-large" type="button" onClick={onClose}>
           Acknowledge <Icon name="check" size={18} />
@@ -207,8 +229,15 @@ function FeedPanel({
   );
 }
 
-function MessagesPanel({ onSendMessage }: { onSendMessage: (body: string) => Promise<void> }) {
+function MessagesPanel({
+  canSendUrgent = false,
+  onSendMessage,
+}: {
+  canSendUrgent?: boolean;
+  onSendMessage: (body: string, urgent: boolean) => Promise<void>;
+}) {
   const [draftBody, setDraftBody] = useState('');
+  const [urgentDraft, setUrgentDraft] = useState(false);
   const incidentMessages = useRealtimeStore((state) => state.incidentState.messages);
   const incidentParticipants = useRealtimeStore((state) => state.incidentState.participants);
   const commandStatuses = useRealtimeStore((state) => state.commandStatuses);
@@ -227,8 +256,10 @@ function MessagesPanel({ onSendMessage }: { onSendMessage: (body: string) => Pro
     event.preventDefault();
     const trimmed = draftBody.trim();
     if (!trimmed) return;
+    const isUrgent = canSendUrgent && urgentDraft;
     setDraftBody('');
-    void onSendMessage(trimmed);
+    setUrgentDraft(false);
+    void onSendMessage(trimmed, isUrgent);
   }
 
   return (
@@ -272,6 +303,9 @@ function MessagesPanel({ onSendMessage }: { onSendMessage: (body: string) => Pro
               <div className="message-body">
                 <div className="message-meta">
                   <strong>{senderName}</strong>
+                  {message.priority === 'urgent' && (
+                    <span className="message-urgent-pill">URGENT</span>
+                  )}
                   <time>
                     {new Date(message.createdAt).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -312,6 +346,17 @@ function MessagesPanel({ onSendMessage }: { onSendMessage: (body: string) => Pro
           onChange={(event) => setDraftBody(event.target.value)}
           required
         />
+        {canSendUrgent && (
+          <button
+            type="button"
+            className={`message-urgent-toggle ${urgentDraft ? 'active' : ''}`}
+            aria-pressed={urgentDraft}
+            aria-label="Mark message urgent"
+            onClick={() => setUrgentDraft((current) => !current)}
+          >
+            Urgent
+          </button>
+        )}
         <button type="submit" className="send-button" aria-label="Send message">
           <Icon name="send" size={17} />
         </button>
@@ -329,7 +374,9 @@ function MobileContent({
   incidentId,
   incidentLocation,
   sessionToken,
+  canSendUrgent,
   onSendMessage,
+  onRequestStill,
 }: {
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -339,7 +386,9 @@ function MobileContent({
   incidentId: string;
   incidentLocation: { lat: number; lng: number };
   sessionToken: string | null;
-  onSendMessage: (body: string) => Promise<void>;
+  canSendUrgent: boolean;
+  onSendMessage: (body: string, urgent: boolean) => Promise<void>;
+  onRequestStill: (droneId: string) => void;
 }) {
   if (tab === 'People') {
     return (
@@ -352,8 +401,10 @@ function MobileContent({
       />
     );
   }
-  if (tab === 'Drones') return <DronesPanel drones={drones} />;
-  if (tab === 'Messages') return <MessagesPanel onSendMessage={onSendMessage} />;
+  if (tab === 'Drones') return <DronesPanel drones={drones} onRequestStill={onRequestStill} />;
+  if (tab === 'Messages') {
+    return <MessagesPanel canSendUrgent={canSendUrgent} onSendMessage={onSendMessage} />;
+  }
   return <FeedPanel handoverAnnouncement={handoverAnnouncement} />;
 }
 
@@ -457,6 +508,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [coachStep, setCoachStep] = useState<number | null>(null);
   const [locationPromptVisible, setLocationPromptVisible] = useState(false);
   const [manualPlacementEnabled, setManualPlacementEnabled] = useState(false);
+  const [debugStatsOpen, setDebugStatsOpen] = useState(false);
+  const [dismissedUrgentIds, setDismissedUrgentIds] = useState<string[]>([]);
   const previousSheetLevel = useRef(sheetLevel);
   const joinMetricSent = useRef(false);
   const realtimeClientRef = useRef<RealtimeClient | null>(null);
@@ -464,6 +517,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const viewerOffline = useViewerOffline();
   const realtimeParticipants = useRealtimeStore((state) => state.incidentState.participants);
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
+  const realtimeMessages = useRealtimeStore((state) => state.incidentState.messages);
+  const realtimeReceipts = useRealtimeStore((state) => state.incidentState.receipts);
   const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
   const addToast = useUiStore((state) => state.addToast);
   const markMapVisible = useCallback(() => setMapVisible(true), []);
@@ -791,16 +846,20 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     }
   }
 
-  const sendQuickMessage = useCallback(async (body: string) => {
+  const sendQuickMessage = useCallback(async (body: string, urgent: boolean = false) => {
     const client = realtimeClientRef.current;
     if (!client) return;
     await client.sendCommand('message.send', {
       audience: { type: 'all' },
-      priority: 'normal',
-      requiresAck: false,
+      priority: urgent ? 'urgent' : 'normal',
+      requiresAck: urgent,
       body,
       attachments: [],
     });
+  }, []);
+
+  const requestDroneStill = useCallback((droneId: string) => {
+    realtimeClientRef.current?.requestVideoStill(droneId);
   }, []);
 
   if (closedIncident && !isOperator) {
@@ -833,6 +892,26 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const canManageInvites =
     isOperator || selfParticipant?.role === 'owner' || selfParticipant?.role === 'commander';
   const inviteSessionToken = canManageInvites ? incidentSessionToken : null;
+  const activeUrgentRaw = Object.values(realtimeMessages)
+    .filter(
+      (message) =>
+        message.priority === 'urgent' &&
+        message.from !== selfParticipant?.id &&
+        !dismissedUrgentIds.includes(message.id) &&
+        !(selfParticipant?.id && realtimeReceipts[message.id]?.[selfParticipant.id]?.ackedAt),
+    )
+    .sort((left, right) => right.createdAt - left.createdAt)[0];
+  const activeUrgentMessage = activeUrgentRaw
+    ? {
+        id: activeUrgentRaw.id,
+        body: activeUrgentRaw.body,
+        senderName:
+          realtimeParticipants[activeUrgentRaw.from]?.displayName ??
+          stateQuery.data?.participants.find((p) => p.id === activeUrgentRaw.from)?.displayName ??
+          'Command',
+        createdAt: activeUrgentRaw.createdAt,
+      }
+    : undefined;
 
   function handleShareAction(action: string) {
     setShareOpen(false);
@@ -995,7 +1074,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             sessionToken={incidentSessionToken}
           />
           <PanelDivider />
-          <DronesPanel drones={dronesQuery.data?.drones ?? []} />
+          <DronesPanel drones={dronesQuery.data?.drones ?? []} onRequestStill={requestDroneStill} />
           <div className="left-panel-bottom">
             <span className="privacy-lock">
               <Icon name="shield" size={14} /> Incident-only access
@@ -1005,7 +1084,20 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 Preview urgent alert
               </button>
             )}
+            {(isCurrentOwner || isOperator) && (
+              <button
+                className="text-button"
+                type="button"
+                aria-expanded={debugStatsOpen}
+                onClick={() => setDebugStatsOpen((open) => !open)}
+              >
+                Network debug
+              </button>
+            )}
           </div>
+          {(isCurrentOwner || isOperator) && debugStatsOpen && (
+            <RealtimeDebugPanel incidentId={incidentId} sessionToken={incidentSessionToken} />
+          )}
         </aside>
 
         <section className="map-panel" aria-label="Live incident map">
@@ -1154,7 +1246,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </section>
 
         <aside className="workspace-panel right-panel" aria-label="Incident messages and timeline">
-          <MessagesPanel onSendMessage={sendQuickMessage} />
+          <MessagesPanel canSendUrgent={canManageInvites} onSendMessage={sendQuickMessage} />
           <PanelDivider />
           <FeedPanel handoverAnnouncement={handoverAnnouncement} />
           <button
@@ -1217,7 +1309,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 incidentId={incidentId}
                 incidentLocation={incident.location}
                 sessionToken={incidentSessionToken}
+                canSendUrgent={canManageInvites}
                 onSendMessage={sendQuickMessage}
+                onRequestStill={requestDroneStill}
               />
             </div>
           </section>
@@ -1246,7 +1340,24 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </div>
       )}
 
-      {alertOpen && <FullScreenAlert onClose={() => setAlertOpen(false)} />}
+      {(alertOpen || Boolean(activeUrgentMessage)) && (
+        <FullScreenAlert
+          urgentMessage={activeUrgentMessage}
+          incidentTitle={incident.title}
+          onClose={() => {
+            setAlertOpen(false);
+            if (activeUrgentMessage) {
+              setDismissedUrgentIds((prev) =>
+                prev.includes(activeUrgentMessage.id) ? prev : [...prev, activeUrgentMessage.id],
+              );
+              void realtimeClientRef.current?.sendCommand('receipt.update', {
+                messageId: activeUrgentMessage.id,
+                ackedAt: Date.now(),
+              });
+            }
+          }}
+        />
+      )}
       {endDialogOpen && (
         <div className="command-dialog-backdrop">
           <form

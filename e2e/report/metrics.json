@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T14:37:53.756Z",
+  "generatedAt": "2026-12-02T15:32:36.396Z",
   "project": "pixel-7",
   "measurements": [
     {
@@ -12,5 +12,84 @@
       "durationMs": 588,
       "limitMs": 3000
     }
-  ]
+  ],
+  "edgeUrgentAndVideo": {
+    "networkProfile": "edge",
+    "configuredDownloadBps": 100000,
+    "urgentLatencyMs": 214,
+    "urgentLatencyLimitMs": 3000,
+    "mobileObservedVideoFps": 1,
+    "serverReportedVideoFps": 1,
+    "videoFpsLimit": 1,
+    "phoneSocket": {
+      "socketId": "YHx--CbrXDEKcrvxAAAC",
+      "incidentId": "bb78dbb0-78f9-408b-83de-ba3525638946",
+      "participantId": "a52443f9-09bd-48db-9a7e-63d0b12afb4a",
+      "role": "field",
+      "quality": "bad",
+      "downlinkMbps": 0.1,
+      "rttMs": 8,
+      "tickBudgetBytes": 625,
+      "writeBufferLength": 0,
+      "queuedBytesByPriority": {
+        "P0": 721,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "P4": 0,
+        "P5": 0
+      },
+      "queuedCountsByPriority": {
+        "P0": 1,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "P4": 0,
+        "P5": 0
+      },
+      "pendingP0Acks": 1,
+      "droppedFrames": 4,
+      "coalescedItems": 0,
+      "sentItems": 6,
+      "sentBytes": 10997,
+      "videoFramesSent": 3,
+      "recentVideoFps": 1,
+      "videoMode": "thumbnail_5s"
+    },
+    "ownerSocket": {
+      "socketId": "MKzFby5-7D4PN6eNAAAB",
+      "incidentId": "bb78dbb0-78f9-408b-83de-ba3525638946",
+      "participantId": "9795392c-5b5d-4850-97d9-46168685728e",
+      "role": "owner",
+      "quality": "good",
+      "downlinkMbps": null,
+      "rttMs": null,
+      "tickBudgetBytes": 12500,
+      "writeBufferLength": 0,
+      "queuedBytesByPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "P4": 0,
+        "P5": 3122
+      },
+      "queuedCountsByPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0,
+        "P4": 0,
+        "P5": 1
+      },
+      "pendingP0Acks": 0,
+      "droppedFrames": 1,
+      "coalescedItems": 1,
+      "sentItems": 13,
+      "sentBytes": 25144,
+      "videoFramesSent": 8,
+      "recentVideoFps": 2.67,
+      "videoMode": "5fps"
+    }
+  }
 }

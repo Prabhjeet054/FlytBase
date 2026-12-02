@@ -11,6 +11,7 @@ import type { EventStore } from './events/eventStore.js';
 import { handleSocketCommand } from './realtime/commands.js';
 import { PresenceDeltaBroadcaster, parseHeartbeatPayload } from './realtime/presence.js';
 import { IncidentProjectionManager } from './realtime/projections.js';
+import { PrioritySendScheduler } from './realtime/scheduler.js';
 
 export type AppOptions = {
   config: Config;
@@ -28,6 +29,7 @@ export type BuiltApp = {
   app: FastifyInstance;
   io: Server;
   projections: IncidentProjectionManager;
+  scheduler: PrioritySendScheduler;
 };
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
@@ -83,7 +85,8 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     },
   });
 
-  registerApiRoutes(app, config, prisma, eventStore);
+  const scheduler = new PrioritySendScheduler();
+  registerApiRoutes(app, config, prisma, eventStore, () => scheduler);
 
   app.get('/health', async (_request, reply) => {
     try {
@@ -134,6 +137,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     }
 
     void socket.join(`incident:${incidentId}`);
+    scheduler.registerSocket(socket);
 
     socket.on('hello', (payload: unknown) => {
       void projections.handleHello(socket, payload).catch((error: unknown) => {
@@ -218,6 +222,11 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       lastHeartbeatAt = Date.now();
       const parsedHeartbeat = parseHeartbeatPayload(payload);
       const batteryPercent = parsedHeartbeat.battery;
+      scheduler.updateClientMetrics(socket.id, {
+        downlinkMbps: parsedHeartbeat.downlinkMbps,
+        rttMs: parsedHeartbeat.rttMs,
+        quality: parsedHeartbeat.quality,
+      });
       presenceBroadcaster.record(incidentId, {
         participantId,
         presence: 'connected',
@@ -238,11 +247,23 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       });
     });
 
+    socket.on('video.still.request', (payload: unknown) => {
+      if (
+        typeof payload === 'object' &&
+        payload !== null &&
+        'droneId' in payload &&
+        typeof payload.droneId === 'string'
+      ) {
+        scheduler.requestVideoStill(socket.id, payload.droneId);
+      }
+    });
+
     const heartbeatWatch = setInterval(() => {
       if (Date.now() - lastHeartbeatAt > HEARTBEAT_TIMEOUT_MS) socket.disconnect(true);
     }, HEARTBEAT_INTERVAL_MS);
     socket.once('disconnect', () => {
       clearInterval(heartbeatWatch);
+      scheduler.unregisterSocket(socket.id);
       const remainingSockets = participantSockets.get(participantId);
       remainingSockets?.delete(socket.id);
       if (remainingSockets && remainingSockets.size > 0) return;
@@ -337,12 +358,14 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
         if (socket.data.incidentId !== event.incidentId) continue;
         if (socket.data.participantId === event.payload.toParticipantId) {
           socket.data.role = 'owner';
+          scheduler.updateRole(socket.id, 'owner');
         } else if (socket.data.participantId === event.payload.fromParticipantId) {
           socket.data.role = 'commander';
+          scheduler.updateRole(socket.id, 'commander');
         }
       }
     }
-    io.to(`incident:${event.incidentId}`).emit('incident-event', event);
+    scheduler.enqueueIncidentEvent(event);
     if (event.type === 'incident.ended') {
       endedIncidents.add(event.incidentId);
       const room = `incident:${event.incidentId}`;
@@ -371,13 +394,14 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     closing = true;
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
+    scheduler.close();
     presenceBroadcaster.close();
     eventStore.emitter.off('appended', publishIncidentEvent);
     await projections.flushSnapshots();
     await io.close();
   });
 
-  return { app, io, projections };
+  return { app, io, projections, scheduler };
 }
 
 function socketSessionToken(
