@@ -10,7 +10,7 @@ import { startCockpitServer, type CockpitServerHandle } from './cockpitServer.js
 import { DroneSimulatorService } from './csiClient.js';
 import { SimulatedDrone } from './droneModel.js';
 import { CHEMICAL_SITE_DOCKS, DRONE_PROFILES } from './profiles.js';
-import { createSyntheticJpegFrame } from './videoFrame.js';
+import { renderVideoFrame } from './video/renderFrame.js';
 
 async function waitUntil(
   predicate: () => boolean,
@@ -224,16 +224,31 @@ describe('Drone profiles, kinematics, battery & CSI simulator client', () => {
   it('produces valid binary CSI JPEG frames round-trippable via @lir/shared codecs', () => {
     const profile = DRONE_PROFILES[0]!;
     const stream = profile.streams[0]!;
-    const jpeg = createSyntheticJpegFrame({
-      droneId: profile.droneId,
-      streamId: stream.streamId,
+    const rendered = renderVideoFrame({
+      pose: {
+        lat: profile.dock.lat,
+        lng: profile.dock.lng,
+        altM: 60,
+        headingDeg: 0,
+        gimbalPitchDeg: -90,
+        gimbalYawDeg: 0,
+        fovHDeg: stream.fovHDeg,
+        fovVDeg: stream.fovVDeg,
+        zoom: 1,
+      },
       kind: stream.kind,
+      timeSec: 0,
+      droneName: profile.name,
+      capturedAtMs: 1_700_000_000_123,
       frameNo: 7,
     });
+    const jpeg = rendered.jpeg;
     expect(jpeg[0]).toBe(0xff);
     expect(jpeg[1]).toBe(0xd8);
     expect(jpeg[jpeg.byteLength - 2]).toBe(0xff);
     expect(jpeg[jpeg.byteLength - 1]).toBe(0xd9);
+    expect(rendered.width).toBe(640);
+    expect(rendered.height).toBe(360);
 
     const packet = encodeCsiVideoFrame(
       {
@@ -241,8 +256,8 @@ describe('Drone profiles, kinematics, battery & CSI simulator client', () => {
         streamId: stream.streamId,
         frameNo: 7,
         capturedAt: 1_700_000_000_123,
-        width: stream.width,
-        height: stream.height,
+        width: rendered.width,
+        height: rendered.height,
         mime: 'image/jpeg',
       },
       jpeg,

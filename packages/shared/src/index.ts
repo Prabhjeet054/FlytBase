@@ -68,6 +68,18 @@ export type {
   TelemetryFreshnessOptions,
 } from './freshness/index.js';
 export { bearingDeg, haversineMeters, pointInPolygon } from './geo.js';
+export {
+  METERS_PER_DEG_LAT,
+  cameraBasis,
+  cameraFootprint,
+  cameraGroundFootprint,
+  fromEnu,
+  groundHit,
+  metersPerDegLng,
+  projectEnu,
+  toEnu,
+} from './geo/footprint.js';
+export type { CameraBasis, CameraPose, ImagePoint, Vec3 } from './geo/footprint.js';
 export { Priority, priorityByEventType, priorityOf } from './priority.js';
 export {
   alertKindSchema,

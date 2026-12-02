@@ -1,14 +1,14 @@
 import {
   CSI_VERSION,
   csiServerToSimMessageSchema,
-  encodeCsiVideoFrame,
   type CsiServerRequestNotify,
   type CsiSimToServerMessage,
 } from '@lir/shared';
 import WebSocket, { type RawData } from 'ws';
 import { SimulatedDrone, type DroneSnapshot } from './droneModel.js';
 import { DRONE_PROFILES, type DockLocation, type DroneModelProfile } from './profiles.js';
-import { createSyntheticJpegFrame } from './videoFrame.js';
+import { nextVideoPackets } from './video/publishFrames.js';
+import { StreamControls, type StreamEncodeSettings } from './video/streamControls.js';
 
 export interface IncomingDroneRequest extends CsiServerRequestNotify {
   receivedAt: number;
@@ -51,6 +51,7 @@ export class DroneSimulatorService {
   private readonly now: () => number;
   private readonly drones = new Map<string, SimulatedDrone>();
   private readonly frameCounters = new Map<string, number>();
+  private readonly streams = new StreamControls();
   private readonly incomingRequests: IncomingDroneRequest[] = [];
 
   private socket: WebSocket | null = null;
@@ -72,14 +73,13 @@ export class DroneSimulatorService {
     this.simulatorId = options.simulatorId ?? 'cockpit-sim-01';
     this.simulatorName = options.simulatorName ?? 'Cockpit Stand-In Simulator';
     this.telemetryHz = Math.max(0.5, options.telemetryHz ?? 5);
-    this.videoHz = Math.max(0, options.videoHz ?? 2);
+    this.videoHz = Math.min(5, Math.max(0, options.videoHz ?? 2));
     this.now = options.now ?? (() => Date.now());
     this.lastStepAtMs = this.now();
 
     const profiles = options.profiles ?? DRONE_PROFILES;
     for (const profile of profiles) {
       this.drones.set(profile.droneId, new SimulatedDrone(profile, this.lastStepAtMs));
-      this.frameCounters.set(profile.droneId, 0);
     }
 
     if (options.autoConnect ?? false) {
@@ -180,7 +180,7 @@ export class DroneSimulatorService {
     }
 
     if (this.videoHz > 0 && this.videoTimer === null) {
-      const videoMs = Math.max(100, Math.round(1_000 / this.videoHz));
+      const videoMs = Math.max(200, Math.round(1_000 / this.videoHz));
       this.videoTimer = setInterval(() => {
         this.publishVideoFrames(this.now());
       }, videoMs);
@@ -201,35 +201,28 @@ export class DroneSimulatorService {
     }
   }
 
+  freezeStream(droneId: string, streamId: string): void {
+    this.streams.freeze(droneId, streamId);
+  }
+  resumeStream(droneId: string, streamId: string): void {
+    this.streams.resume(droneId, streamId);
+  }
+  stopStream(droneId: string, streamId: string): void {
+    this.streams.stop(droneId, streamId);
+  }
+  startStream(droneId: string, streamId: string): void {
+    this.streams.start(droneId, streamId);
+  }
+
+  setStreamEncode(droneId: string, streamId: string, patch: Partial<StreamEncodeSettings>): void {
+    this.streams.setEncode(droneId, streamId, patch);
+  }
+
   publishVideoFrames(nowMs: number = this.now()): void {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-
-    for (const drone of this.drones.values()) {
-      if (drone.isLinkLost(nowMs)) continue;
-      const stream = drone.activeStream;
-      const nextFrameNo = (this.frameCounters.get(drone.droneId) ?? 0) + 1;
-      this.frameCounters.set(drone.droneId, nextFrameNo);
-
-      const jpegBytes = createSyntheticJpegFrame({
-        droneId: drone.droneId,
-        streamId: stream.streamId,
-        kind: stream.kind,
-        frameNo: nextFrameNo,
-      });
-
-      const frame = encodeCsiVideoFrame(
-        {
-          droneId: drone.droneId,
-          streamId: stream.streamId,
-          frameNo: nextFrameNo,
-          capturedAt: nowMs,
-          width: stream.width,
-          height: stream.height,
-          mime: 'image/jpeg',
-        },
-        jpegBytes,
-      );
-      this.socket.send(frame);
+    const packets = nextVideoPackets(this.drones.values(), this.streams, this.frameCounters, nowMs);
+    for (const packet of packets) {
+      this.socket.send(packet);
       this.videoFramesSentCount += 1;
     }
   }
