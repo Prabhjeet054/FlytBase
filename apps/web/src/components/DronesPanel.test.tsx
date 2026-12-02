@@ -113,6 +113,10 @@ describe('DronesPanel per-field telemetry freshness', () => {
       </QueryClientProvider>,
     );
 
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-drone-open]')?.click();
+    });
+
     const positionRow = container.querySelector('[data-metric="position"]') as HTMLElement;
     const batteryRow = container.querySelector('[data-telemetry-field="battery"]') as HTMLElement;
 
@@ -195,9 +199,13 @@ describe('DronesPanel per-field telemetry freshness', () => {
       </QueryClientProvider>,
     );
 
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-drone-open]')?.click();
+    });
+
     const lidarRow = container.querySelector('[data-telemetry-field="lidarRangeM"]') as HTMLElement;
     const tempRow = container.querySelector('[data-telemetry-field="payloadTempC"]') as HTMLElement;
-    expect(lidarRow).toHaveTextContent('lidarRangeM');
+    expect(lidarRow).toHaveTextContent('Lidar Range M');
     expect(lidarRow).toHaveTextContent('42.5 m');
     expect(tempRow).toHaveTextContent('Payload Temp');
     expect(tempRow).toHaveTextContent('78 C');
@@ -220,5 +228,135 @@ describe('DronesPanel per-field telemetry freshness', () => {
     expect(within(lidarRow).getByLabelText(/^Data freshness: Disconnected/)).toHaveTextContent(
       'Disconnected',
     );
+    expect(lidarRow).toHaveTextContent('42.5 m');
+    expect(lidarRow).toHaveTextContent('old');
+  });
+
+  it('renders three arbitrary telemetry sets, including nested keys and nulls', () => {
+    const now = Date.now();
+    const errors: unknown[][] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args);
+    });
+    const sets = arbitraryFieldSets(3, 0x5eed);
+
+    try {
+      for (const fields of sets) {
+        realtimeStore.getState().reset(incidentId);
+        realtimeStore.getState().setConnectionState('connected');
+        realtimeStore.getState().applySnapshot(stateWithFields(fields, now), 3);
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        });
+        const view = render(
+          <QueryClientProvider client={queryClient}>
+            <DronesPanel
+              drones={[
+                {
+                  id: droneId,
+                  name: 'Falcon 1',
+                  model: 'Matrice 350',
+                  source: 'sim',
+                  capabilities: [],
+                  status: 'connected',
+                  lastTelemetryAt: now,
+                  attachedAt: now,
+                },
+              ]}
+            />
+          </QueryClientProvider>,
+        );
+        act(() => {
+          view.container.querySelector<HTMLButtonElement>('[data-drone-open]')?.click();
+        });
+
+        const rows = [...view.container.querySelectorAll<HTMLElement>('[data-telemetry-field]')];
+        expect(rows.map((row) => row.dataset.telemetryField).sort()).toEqual(Object.keys(fields).sort());
+        for (const row of rows) {
+          expect(row.querySelectorAll('.freshness')).toHaveLength(1);
+          const key = row.dataset.telemetryField ?? '';
+          if (fields[key]?.value === null) expect(row).toHaveTextContent('—');
+        }
+        expect(view.container.querySelector('[data-error]')).toBeNull();
+        view.unmount();
+      }
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(errors).toEqual([]);
   });
 });
+
+function stateWithFields(
+  fields: Record<string, { value: number | string | boolean | null; unit?: string }>,
+  now: number,
+): IncidentState {
+  const events: IncidentEvent[] = [
+    {
+      seq: 1,
+      incidentId,
+      type: 'drone.registered',
+      actor: { kind: 'system', id: 'sim' },
+      occurredAt: now,
+      recordedAt: now,
+      prevHash: '',
+      hash: 'reg',
+      payload: {
+        id: droneId,
+        name: 'Falcon 1',
+        model: 'Matrice 350',
+        source: 'sim',
+        capabilities: [],
+        status: 'active',
+        lastTelemetryAt: now,
+      },
+    },
+    {
+      seq: 2,
+      incidentId,
+      type: 'drone.telemetry.sampled',
+      actor: { kind: 'drone', id: droneId },
+      occurredAt: now,
+      recordedAt: now,
+      prevHash: 'reg',
+      hash: 'tel',
+      payload: { droneId, capturedAt: now, receivedAt: now, fields },
+    },
+  ];
+  return buildState(events);
+}
+
+function arbitraryFieldSets(
+  count: number,
+  seed: number,
+): Array<Record<string, { value: number | string | boolean | null; unit?: string }>> {
+  const random = mulberry32(seed);
+  const nests = ['payload.camera', 'sensors.lidar', 'env.wind', 'link.radio', 'gimbal.yaw'];
+  const leaves = ['range_m', 'tempC', 'enabled', 'quality', 'note'];
+  return Array.from({ length: count }, (_, setIndex) => {
+    const size = 4 + Math.floor(random() * 4);
+    const fields: Record<string, { value: number | string | boolean | null; unit?: string }> = {};
+    for (let index = 0; index < size; index += 1) {
+      const key = `${nests[(setIndex + index) % nests.length]}.${leaves[index % leaves.length]}_${setIndex}${index}`;
+      const kind = Math.floor(random() * 4);
+      if (kind === 0) fields[key] = { value: null };
+      else if (kind === 1) fields[key] = { value: random() > 0.5 };
+      else if (kind === 2) fields[key] = { value: Math.round(random() * 1000) / 10, unit: 'm' };
+      else fields[key] = { value: `reading-${setIndex}-${index}` };
+    }
+    fields[`payload.nested.null_${setIndex}`] = { value: null };
+    return fields;
+  });
+}
+
+function mulberry32(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}

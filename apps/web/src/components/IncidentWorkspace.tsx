@@ -373,10 +373,13 @@ function MobileContent({
   drones,
   incidentId,
   incidentLocation,
+  siteId,
+  viewerParticipantId,
   sessionToken,
   canSendUrgent,
   onSendMessage,
   onRequestStill,
+  onDroneDetailChange,
 }: {
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -385,10 +388,13 @@ function MobileContent({
   drones: IncidentDrone[];
   incidentId: string;
   incidentLocation: { lat: number; lng: number };
+  siteId?: string;
+  viewerParticipantId?: string;
   sessionToken: string | null;
   canSendUrgent: boolean;
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
   onRequestStill: (droneId: string) => void;
+  onDroneDetailChange: (open: boolean) => void;
 }) {
   if (tab === 'People') {
     return (
@@ -407,8 +413,12 @@ function MobileContent({
         drones={drones}
         incidentId={incidentId}
         sessionToken={sessionToken}
+        siteId={siteId}
+        viewerParticipantId={viewerParticipantId}
+        layout="phone"
         canManageDrones={canSendUrgent}
         onRequestStill={onRequestStill}
+        onDetailChange={onDroneDetailChange}
       />
     );
   }
@@ -494,6 +504,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     retry: false,
   });
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('Feed');
+  const [leftTab, setLeftTab] = useState<'People' | 'Drones'>('People');
+  const [droneDetailOpen, setDroneDetailOpen] = useState(false);
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
@@ -1092,21 +1104,48 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
 
       <div className="workspace-body">
         <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
-          <PeopleRoster
-            incidentId={incidentId}
-            incidentLocation={incident.location}
-            participants={stateQuery.data?.participants}
-            teams={stateQuery.data?.teams}
-            sessionToken={incidentSessionToken}
-          />
-          <PanelDivider />
-          <DronesPanel
-            drones={dronesQuery.data?.drones ?? []}
-            incidentId={incidentId}
-            sessionToken={incidentSessionToken}
-            canManageDrones={isCurrentOwner || isOperator}
-            onRequestStill={requestDroneStill}
-          />
+          <div className="left-panel-tabs" role="tablist" aria-label="People and drones">
+            <button
+              type="button"
+              role="tab"
+              className={leftTab === 'People' ? 'active' : ''}
+              aria-selected={leftTab === 'People'}
+              onClick={() => setLeftTab('People')}
+            >
+              People
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className={leftTab === 'Drones' ? 'active' : ''}
+              aria-selected={leftTab === 'Drones'}
+              onClick={() => setLeftTab('Drones')}
+            >
+              Drones
+            </button>
+          </div>
+          <div className="left-panel-body">
+            {leftTab === 'People' ? (
+              <PeopleRoster
+                incidentId={incidentId}
+                incidentLocation={incident.location}
+                participants={stateQuery.data?.participants}
+                teams={stateQuery.data?.teams}
+                sessionToken={incidentSessionToken}
+              />
+            ) : (
+              <DronesPanel
+                drones={dronesQuery.data?.drones ?? []}
+                incidentId={incidentId}
+                sessionToken={incidentSessionToken}
+                siteId={incident.siteId}
+                viewerParticipantId={selfParticipant?.id}
+                layout="desktop"
+                canManageDrones={isCurrentOwner || isOperator}
+                onRequestStill={requestDroneStill}
+              />
+            )}
+          </div>
           <div className="left-panel-bottom">
             <span className="privacy-lock">
               <Icon name="shield" size={14} /> Incident-only access
@@ -1294,7 +1333,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       {layoutMode === 'phone' && (
         <>
           <section
-            className={`bottom-sheet sheet-level-${sheetLevel}`}
+            className={`bottom-sheet ${droneDetailOpen && activeTab === 'Drones' ? 'sheet-level-detail' : `sheet-level-${sheetLevel}`}`}
             aria-label={`${activeTab} panel`}
           >
             <button
@@ -1314,7 +1353,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                     type="button"
                     role="tab"
                     aria-selected={activeTab === tab.name}
-                    onClick={() => setActiveTab(tab.name)}
+                    onClick={() => {
+                      setActiveTab(tab.name);
+                      if (tab.name !== 'Drones') setDroneDetailOpen(false);
+                    }}
                   >
                     <Icon name={tab.icon} size={16} />
                     <span>{tab.name}</span>
@@ -1340,10 +1382,16 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 drones={dronesQuery.data?.drones ?? []}
                 incidentId={incidentId}
                 incidentLocation={incident.location}
+                siteId={incident.siteId}
+                viewerParticipantId={selfParticipant?.id}
                 sessionToken={incidentSessionToken}
                 canSendUrgent={canManageInvites}
                 onSendMessage={sendQuickMessage}
                 onRequestStill={requestDroneStill}
+                onDroneDetailChange={(open) => {
+                  setDroneDetailOpen(open);
+                  if (open) setSheetLevel(2);
+                }}
               />
             </div>
           </section>

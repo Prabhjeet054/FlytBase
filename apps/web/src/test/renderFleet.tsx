@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, type RenderResult } from '@testing-library/react';
+import { act, render, type RenderResult } from '@testing-library/react';
 import { DronesPanel } from '../components/DronesPanel';
 import type { IncidentDrone } from '../api';
 
@@ -16,10 +16,24 @@ export function renderFleet(
 }
 
 export function fieldLists(container: HTMLElement): string[][] {
-  return [...container.querySelectorAll<HTMLElement>('[data-drone-id]')].map((card) =>
-    [...card.querySelectorAll<HTMLElement>('[data-telemetry-field]')]
-      .map((row) => row.dataset.telemetryField ?? '')
-      .filter((key) => key.length > 0)
-      .sort(),
-  );
+  const ids = [...container.querySelectorAll<HTMLElement>('[data-drone-id]')]
+    .map((card) => card.dataset.droneId ?? '')
+    .filter((id) => id.length > 0);
+  if (ids.length === 0) return [fieldsIn(container)];
+  return ids.map((id) => {
+    const opener = container.querySelector<HTMLButtonElement>(`[data-drone-id="${id}"] [data-drone-open]`);
+    if (!opener) return fieldsIn(container);
+    act(() => opener.click());
+    const keys = fieldsIn(container);
+    const back = container.querySelector<HTMLButtonElement>('[data-drone-back]');
+    if (back) act(() => back.click());
+    return keys;
+  });
+}
+
+function fieldsIn(container: HTMLElement): string[] {
+  return [...container.querySelectorAll<HTMLElement>('[data-telemetry-field]')]
+    .map((row) => row.dataset.telemetryField ?? '')
+    .filter((key) => key.length > 0)
+    .sort();
 }
