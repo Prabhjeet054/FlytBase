@@ -1,5 +1,6 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl';
 import { addHazardIcons } from './hazardIcons';
+import { addMapImages } from './mapImages';
 import type { MapLayerId } from './layerPrefs';
 import { SATELLITE_ATTRIBUTION, type MapConfig } from './mapConfig';
 
@@ -7,7 +8,20 @@ export const SITE_LABEL_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 16, 14
 
 export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   site: ['site-fill', 'site-line', 'site-roads', 'site-labels', 'site-icons', 'site-icon-labels'],
-  people: ['people-circles', 'people-labels'],
+  people: [
+    'people-accuracy-fill',
+    'people-accuracy-line',
+    'people-heading',
+    'people-circles',
+    'people-codes',
+    'people-slash',
+    'people-labels',
+    'people-cluster-circles',
+    'people-cluster-warning',
+    'people-cluster-labels',
+  ],
+  // Person trails are filtered as data (global toggle or per-person "Show trail").
+  personTrails: [],
   drones: [],
   cameras: ['camera-fill', 'camera-line'],
   zones: ['zone-fill', 'zone-line'],
@@ -44,6 +58,9 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     'incident',
     'incident-area',
     'people',
+    'people-accuracy',
+    'people-clusters',
+    'people-trails',
     'cameras',
     'trails',
     'zones',
@@ -54,6 +71,7 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY });
   }
   addHazardIcons(map);
+  addMapImages(map);
   const font = [config.labelFont];
   const halo = { 'text-halo-color': '#0b1220', 'text-halo-width': 2, 'text-color': '#f8fafc' };
   map.addLayer({
@@ -166,26 +184,91 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     },
   });
   map.addLayer({
+    id: 'people-trail-lines',
+    type: 'line',
+    source: 'people-trails',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ['coalesce', ['get', 'color'], '#e2e8f0'],
+      'line-width': 2.5,
+      'line-opacity': 0.6,
+      'line-dasharray': [1, 1.5],
+    },
+  });
+  const opacityByFreshness: ExpressionSpecification = [
+    'match',
+    ['get', 'freshness'],
+    'live',
+    1,
+    'delayed',
+    0.85,
+    'stale',
+    0.45,
+    'disconnected',
+    0.55,
+    1,
+  ];
+  map.addLayer({
+    id: 'people-accuracy-fill',
+    type: 'fill',
+    source: 'people-accuracy',
+    paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.12 },
+  });
+  map.addLayer({
+    id: 'people-accuracy-line',
+    type: 'line',
+    source: 'people-accuracy',
+    paint: { 'line-color': ['get', 'color'], 'line-width': 1, 'line-opacity': 0.6 },
+  });
+  map.addLayer({
+    id: 'people-heading',
+    type: 'symbol',
+    source: 'people',
+    filter: ['>=', ['get', 'heading'], 0],
+    layout: {
+      'icon-image': 'person-heading',
+      'icon-rotate': ['get', 'heading'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    },
+    paint: { 'icon-opacity': opacityByFreshness },
+  });
+  map.addLayer({
     id: 'people-circles',
     type: 'circle',
     source: 'people',
     paint: {
-      'circle-radius': 7,
-      'circle-color': [
-        'match',
-        ['coalesce', ['feature-state', 'freshness'], 'live'],
-        'live',
-        '#22c55e',
-        'delayed',
-        '#eab308',
-        'stale',
-        '#f97316',
-        'disconnected',
-        '#94a3b8',
-        '#22c55e',
-      ],
-      'circle-stroke-width': 2,
-      'circle-stroke-color': '#0b1220',
+      'circle-radius': 11,
+      'circle-color': ['coalesce', ['get', 'color'], '#94a3b8'],
+      'circle-opacity': ['case', ['==', ['get', 'manual'], 1], 0.5, opacityByFreshness],
+      'circle-stroke-width': ['case', ['==', ['get', 'manual'], 1], 3, 2],
+      'circle-stroke-color': ['case', ['==', ['get', 'manual'], 1], '#f8fafc', '#0b1220'],
+      'circle-stroke-opacity': opacityByFreshness,
+    },
+  });
+  map.addLayer({
+    id: 'people-codes',
+    type: 'symbol',
+    source: 'people',
+    layout: {
+      'text-field': ['get', 'code'],
+      'text-font': font,
+      'text-size': 10,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    },
+    paint: { 'text-color': '#0b1220', 'text-opacity': opacityByFreshness },
+  });
+  map.addLayer({
+    id: 'people-slash',
+    type: 'symbol',
+    source: 'people',
+    filter: ['==', ['get', 'freshness'], 'disconnected'],
+    layout: {
+      'icon-image': 'person-slash',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
     },
   });
   map.addLayer({
@@ -193,13 +276,65 @@ export function addIncidentLayers(map: import('maplibre-gl').Map, config: MapCon
     type: 'symbol',
     source: 'people',
     layout: {
-      'text-field': ['get', 'label'],
+      'text-field': [
+        'case',
+        ['==', ['get', 'tag'], ''],
+        ['get', 'label'],
+        ['concat', ['get', 'label'], '\n', ['get', 'tag']],
+      ],
       'text-font': font,
-      'text-size': 14,
-      'text-offset': [0, 1.1],
+      'text-size': 13,
+      'text-offset': [0, 1.3],
       'text-anchor': 'top',
     },
-    paint: halo,
+    paint: {
+      ...halo,
+      'text-color': [
+        'match',
+        ['get', 'freshness'],
+        'stale',
+        '#fdba74',
+        'disconnected',
+        '#cbd5e1',
+        '#f8fafc',
+      ],
+    },
+  });
+  map.addLayer({
+    id: 'people-cluster-circles',
+    type: 'circle',
+    source: 'people-clusters',
+    paint: {
+      'circle-radius': 20,
+      'circle-color': '#1e293b',
+      'circle-stroke-color': '#f8fafc',
+      'circle-stroke-width': 2,
+    },
+  });
+  map.addLayer({
+    id: 'people-cluster-warning',
+    type: 'circle',
+    source: 'people-clusters',
+    filter: ['==', ['get', 'warning'], 1],
+    paint: {
+      'circle-radius': 6,
+      'circle-color': '#f97316',
+      'circle-stroke-color': '#0b1220',
+      'circle-stroke-width': 2,
+      'circle-translate': [15, -15],
+    },
+  });
+  map.addLayer({
+    id: 'people-cluster-labels',
+    type: 'symbol',
+    source: 'people-clusters',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': font,
+      'text-size': 12,
+      'text-allow-overlap': true,
+    },
+    paint: { 'text-color': '#f8fafc' },
   });
   map.addLayer({
     id: 'site-labels',

@@ -7,6 +7,7 @@ export const MAP_LAYER_IDS = [
   'pins',
   'media',
   'trails',
+  'personTrails',
 ] as const;
 
 export type MapLayerId = (typeof MAP_LAYER_IDS)[number];
@@ -19,7 +20,8 @@ export const MAP_LAYER_LABELS: Record<MapLayerId, string> = {
   zones: 'Zones',
   pins: 'Pins',
   media: 'Media',
-  trails: 'Trails',
+  trails: 'Drone trails',
+  personTrails: 'People trails (5 min)',
 };
 
 export interface MapPrefs {
@@ -41,6 +43,7 @@ export function defaultMapPrefs(): MapPrefs {
       pins: true,
       media: true,
       trails: true,
+      personTrails: true,
     },
   };
 }

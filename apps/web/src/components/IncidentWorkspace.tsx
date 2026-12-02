@@ -16,7 +16,6 @@ import {
   getParticipantIncident,
   recordParticipantJoinTime,
   shareDroneSnapshot,
-  reportParticipantPosition,
   type IncidentDrone,
   type IncidentStateParticipant,
 } from '../api';
@@ -40,6 +39,9 @@ import { RealtimeDebugPanel } from './RealtimeDebugPanel';
 import { RealtimeClient, useRealtimeStore, type ConnectionState } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
+import { LocationSharingCard } from '../position/LocationSharingCard';
+import { readLocationChoice, usePositionSharing } from '../position/usePositionSharing';
+import { buildMapPeople } from '../map/mapPeople';
 
 const IncidentMap = lazy(() => import('../map/IncidentMap'));
 const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
@@ -305,12 +307,17 @@ function MessagesPanel({
   canSendUrgent = false,
   onSendMessage,
   viewerParticipantId,
+  prefill,
 }: {
   canSendUrgent?: boolean;
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
   viewerParticipantId?: string;
+  prefill?: { text: string; token: number } | null;
 }) {
   const [draftBody, setDraftBody] = useState('');
+  useEffect(() => {
+    if (prefill) setDraftBody(prefill.text);
+  }, [prefill]);
   const [urgentDraft, setUrgentDraft] = useState(false);
   const incidentMessages = useRealtimeStore((state) => state.incidentState.messages);
   const incidentParticipants = useRealtimeStore((state) => state.incidentState.participants);
@@ -477,7 +484,9 @@ function MobileContent({
   onMarkPlace,
   onShareView,
   onSendToParamedics,
+  messagePrefill,
 }: {
+  messagePrefill?: { text: string; token: number } | null;
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
   participants?: IncidentStateParticipant[];
@@ -534,6 +543,7 @@ function MobileContent({
         canSendUrgent={canSendUrgent}
         onSendMessage={onSendMessage}
         viewerParticipantId={viewerParticipantId}
+        prefill={messagePrefill}
       />
     );
   }
@@ -647,9 +657,20 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [manualPlacementEnabled, setManualPlacementEnabled] = useState(false);
   const [debugStatsOpen, setDebugStatsOpen] = useState(false);
   const [dismissedUrgentIds, setDismissedUrgentIds] = useState<string[]>([]);
+  const [messagePrefill, setMessagePrefill] = useState<{ text: string; token: number } | null>(
+    null,
+  );
   const previousSheetLevel = useRef(sheetLevel);
   const joinMetricSent = useRef(false);
   const realtimeClientRef = useRef<RealtimeClient | null>(null);
+  const [realtimeClient, setRealtimeClient] = useState<RealtimeClient | null>(null);
+  const selfRole = stateQuery.data?.participants.find((participant) => participant.isSelf)?.role;
+  const positionSharing = usePositionSharing({
+    client: realtimeClient,
+    incidentId,
+    autoStart: selfRole !== undefined && selfRole !== 'remote',
+    active: !isOperator && !closedIncident && selfRole !== undefined,
+  });
   const connectionState = useRealtimeStore((state) => state.connectionState);
   const viewerOffline = useViewerOffline();
   const realtimeParticipants = useRealtimeStore((state) => state.incidentState.participants);
@@ -734,6 +755,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       sessionToken: incidentSessionToken,
     });
     realtimeClientRef.current = client;
+    setRealtimeClient(client);
     const offEvent = client.onEvent((event: IncidentEvent) => {
       if (event.incidentId !== incidentId) return;
       if (event.type === 'incident.ended') {
@@ -814,6 +836,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       if (realtimeClientRef.current === client) {
         realtimeClientRef.current = null;
       }
+      setRealtimeClient((current) => (current === client ? null : current));
     };
   }, [addToast, closedIncident, incidentId, incidentSessionToken, isOperator, mode, queryClient]);
 
@@ -836,10 +859,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       setCoachStep(0);
       return;
     }
-    if (!window.localStorage.getItem(`location-choice:${incidentId}`)) {
+    if (!readLocationChoice(incidentId) && selfRole !== undefined && selfRole !== 'remote') {
       setLocationPromptVisible(true);
     }
-  }, [mapVisible, isOperator, coachStep, incidentId]);
+  }, [mapVisible, isOperator, coachStep, incidentId, selfRole]);
 
   useEffect(() => {
     if (coachStep === null) return;
@@ -875,50 +898,14 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     setLocationPromptVisible(false);
   }
 
-  function savePosition(
-    position: { lat: number; lng: number; accuracyM?: number },
-    source: 'gps' | 'manual',
-  ) {
-    if (!incidentSessionToken) return;
-    void reportParticipantPosition(incidentId, incidentSessionToken, { ...position, source })
-      .then(async () => {
-        await queryClient.invalidateQueries({ queryKey: ['incident-state', incidentId] });
-        addToast(source === 'manual' ? 'Manual position shared.' : 'Location shared.', 'success');
-      })
-      .catch((error: unknown) => {
-        addToast(
-          error instanceof Error
-            ? `Could not share location: ${error.message}`
-            : 'Could not share location.',
-          'warning',
-        );
-      });
-  }
-
   function requestLocation() {
+    setLocationPromptVisible(false);
     if (!navigator.geolocation) {
       dismissLocationPrompt('denied');
       addToast('Location is unavailable in this browser. You can place yourself manually.', 'info');
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        dismissLocationPrompt('shared');
-        savePosition(
-          {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-            accuracyM: position.coords.accuracy,
-          },
-          'gps',
-        );
-      },
-      () => {
-        dismissLocationPrompt('denied');
-        addToast('Location permission was not granted. You can place yourself manually.', 'info');
-      },
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 30_000 },
-    );
+    positionSharing.shareGps();
   }
 
   async function submitEndIncident(event: FormEvent<HTMLFormElement>) {
@@ -1392,33 +1379,35 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               sessionToken={incidentSessionToken}
               location={incident.location}
               onMapVisible={markMapVisible}
-              participantPositions={stateQuery.data?.participants.flatMap((participant) => {
-                const rtPos = realtimeParticipants[participant.id]?.position;
-                const apiPos = participant.position;
-                const useRt =
-                  rtPos !== undefined && (!apiPos || rtPos.receivedAt >= apiPos.recordedAt);
-                const pos = useRt ? rtPos : apiPos;
-                if (!pos) return [];
-                const livePresence = presenceMeta[participant.id];
-                const sourceConnected =
-                  participant.leftAt === null &&
-                  (livePresence
-                    ? livePresence.presence === 'connected'
-                    : participant.presenceStatus === 'connected');
-                return [
-                  {
-                    id: participant.id,
-                    displayName: participant.displayName,
-                    lat: pos.lat,
-                    lng: pos.lng,
-                    source: pos.source ?? 'gps',
-                    capturedAt: useRt ? rtPos!.capturedAt : apiPos!.recordedAt,
-                    receivedAt: useRt ? rtPos!.receivedAt : apiPos!.recordedAt,
-                    sourceConnected,
-                    isLastKnown: !sourceConnected,
-                  },
-                ];
-              })}
+              people={buildMapPeople(
+                stateQuery.data?.participants,
+                realtimeParticipants,
+                presenceMeta,
+              )}
+              viewerPosition={
+                selfParticipant ? (realtimeParticipants[selfParticipant.id]?.position ?? null) : null
+              }
+              onMessagePerson={(participantId) => {
+                const target = realtimeParticipants[participantId];
+                setMessagePrefill({
+                  text: `@${target?.displayName ?? 'responder'} `,
+                  token: Date.now(),
+                });
+                setActiveTab('Messages');
+                setSheetLevel(2);
+              }}
+              onAskDroneWatch={(participantId) => {
+                const target = realtimeParticipants[participantId];
+                void realtimeClientRef.current?.sendCommand('drone_request.submit', {
+                  kind: 'follow',
+                  target: { participantId },
+                  note: `Watch over ${target?.displayName ?? 'this responder'}`,
+                });
+                addToast(
+                  `Asked the drone team to watch over ${target?.displayName ?? 'them'}.`,
+                  'success',
+                );
+              }}
               dronePositions={Object.values(realtimeDrones).flatMap((drone) => {
                 if (!drone.attached || !drone.position) return [];
                 const linked = drone.status !== 'disconnected' && drone.status !== 'offline';
@@ -1448,8 +1437,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               onSharePoint={sharePoint}
               onAskDroneLook={askDroneToLook}
               onManualPosition={(position) => {
-                savePosition(position, 'manual');
+                positionSharing.setManual(position);
                 setManualPlacementEnabled(false);
+                addToast('Your position is set by hand.', 'success');
               }}
             />
           </Suspense>
@@ -1487,15 +1477,21 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
           )}
           {!isOperator && mapVisible && (
             <div className="manual-location-control">
-              <button
-                type="button"
-                className={`button ${manualPlacementEnabled ? 'button-primary' : 'button-secondary'}`}
-                aria-pressed={manualPlacementEnabled}
-                onClick={() => setManualPlacementEnabled((enabled) => !enabled)}
-              >
-                <Icon name="mapPin" size={17} /> I am here
-              </button>
-              {manualPlacementEnabled && <span>Long-press the map to place your marker.</span>}
+              <LocationSharingCard
+                status={positionSharing.status}
+                isRemote={selfRole === 'remote'}
+                onShareGps={() => {
+                  dismissLocationPrompt('shared');
+                  positionSharing.shareGps();
+                }}
+                onStop={positionSharing.stop}
+                onPlaceManually={() => setManualPlacementEnabled((enabled) => !enabled)}
+              />
+              {manualPlacementEnabled && (
+                <span className="manual-location-hint">
+                  Long-press (or right-click) the map and choose “I am here”.
+                </span>
+              )}
             </div>
           )}
           <div className="map-toolbar">
@@ -1538,6 +1534,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             canSendUrgent={canManageInvites}
             onSendMessage={sendQuickMessage}
             viewerParticipantId={selfParticipant?.id}
+            prefill={messagePrefill}
           />
           <PanelDivider />
           <FeedPanel handoverAnnouncement={handoverAnnouncement} />
@@ -1614,6 +1611,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 onMarkPlace={markPlace}
                 onShareView={(input) => void shareLiveView(input)}
                 onSendToParamedics={sendDetectionToParamedics}
+                messagePrefill={messagePrefill}
               />
             </div>
           </section>

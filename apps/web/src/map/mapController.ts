@@ -37,7 +37,18 @@ export interface MapController {
   setBearing(bearing: number): void;
   fitBounds(bbox: [number, number, number, number]): void;
   placeMarker(id: string, lng: number, lat: number, element: HTMLElement): void;
+  getZoom(): number;
+  onZoom(listener: (zoom: number) => void): () => void;
+  flyTo(lng: number, lat: number, zoom?: number): void;
+  /** Rendered features from the given layers at a canvas pixel (with a small tolerance). */
+  queryAt(
+    x: number,
+    y: number,
+    layers: readonly string[],
+  ): Array<{ layer: string; properties: Record<string, unknown> }>;
   dropMarkers(keep: ReadonlySet<string>): void;
+  /** The MapLibre map, for drawing tools that need it directly. */
+  rawMap(): MapLibreMap;
   destroy(): void;
 }
 
@@ -164,6 +175,36 @@ export function mountMap(
       );
       if (map.getZoom() < 16) map.setZoom(16);
     },
+    getZoom() {
+      return map.getZoom();
+    },
+    onZoom(listener) {
+      const handler = () => listener(map.getZoom());
+      map.on('zoomend', handler);
+      return () => {
+        map.off('zoomend', handler);
+      };
+    },
+    flyTo(lng, lat, zoom) {
+      map.easeTo({ center: [lng, lat], zoom: zoom ?? Math.max(map.getZoom(), 17), duration: 500 });
+    },
+    queryAt(x, y, layers) {
+      const present = layers.filter((id) => map.getLayer(id));
+      if (present.length === 0) return [];
+      const pad = 8;
+      return map
+        .queryRenderedFeatures(
+          [
+            [x - pad, y - pad],
+            [x + pad, y + pad],
+          ],
+          { layers: present },
+        )
+        .map((feature) => ({
+          layer: feature.layer.id,
+          properties: (feature.properties ?? {}) as Record<string, unknown>,
+        }));
+    },
     placeMarker(id, lng, lat, element) {
       const existing = markers.get(id);
       if (existing && existing.getElement() === element) {
@@ -179,6 +220,9 @@ export function mountMap(
         marker.remove();
         markers.delete(id);
       }
+    },
+    rawMap() {
+      return map;
     },
     destroy() {
       for (const marker of markers.values()) marker.remove();

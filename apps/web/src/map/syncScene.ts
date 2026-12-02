@@ -1,6 +1,5 @@
 import type { LatLng } from '@lir/shared';
 import type { SiteFeature } from '../api';
-import type { ParticipantMapPosition } from '../components/MapCanvas';
 import type { DroneMapPosition } from '../components/droneMapModel';
 import type { IncidentState } from '@lir/shared';
 import {
@@ -8,20 +7,32 @@ import {
   incidentPoint,
   mediaFeatures,
   messagePins,
-  peopleFeatures,
+  personTrailFeatures,
   trailFeatures,
   zoneFeatures,
 } from './liveFeatures';
 import type { MapController } from './mapController';
 import { paintDetectionMarker, paintDroneMarker } from './markerElements';
+import {
+  CLUSTER_BELOW_ZOOM,
+  clusterFeatures,
+  clusterTeams,
+  personFeatures,
+  type MapPerson,
+} from './peopleModel';
 import { classifySite } from './siteLayers';
 
 export function syncScene(input: {
   map: MapController;
   features: readonly SiteFeature[];
   incident: IncidentState;
-  people: readonly ParticipantMapPosition[];
+  people: readonly MapPerson[];
+  zoom: number;
+  showPersonTrails: boolean;
+  trailIds?: ReadonlySet<string>;
   drones: readonly DroneMapPosition[];
+  personTrails?: Record<string, ReadonlyArray<{ lat: number; lng: number; capturedAt: number }>>;
+  personTrailKeepMs?: number;
   location?: LatLng;
   now: number;
   viewerConnected: boolean;
@@ -39,7 +50,26 @@ export function syncScene(input: {
   input.map.sync('site-roads', site.roads);
   input.map.sync('site-labels', site.labels);
   input.map.sync('site-icons', site.icons);
-  input.map.sync('people', peopleFeatures(input.people, input.now, input.viewerConnected));
+  const grouped =
+    input.zoom < CLUSTER_BELOW_ZOOM
+      ? clusterTeams(input.people, input.now, input.viewerConnected)
+      : { clusters: [], loose: input.people };
+  const drawn = personFeatures(grouped.loose, input.now, input.viewerConnected);
+  input.map.sync('people', drawn.people);
+  input.map.sync('people-accuracy', drawn.accuracy);
+  input.map.sync('people-clusters', clusterFeatures(grouped.clusters));
+  const trailPeople = input.showPersonTrails
+    ? input.people
+    : input.people.filter((person) => input.trailIds?.has(person.id));
+  input.map.sync(
+    'people-trails',
+    personTrailFeatures(
+      input.personTrails ?? {},
+      trailPeople,
+      input.now,
+      input.personTrailKeepMs ?? 5 * 60_000,
+    ),
+  );
   input.map.sync('cameras', cameraFeatures(input.drones, input.now));
   input.map.sync('trails', trailFeatures(input.drones, input.now));
   input.map.sync('zones', zones.zones);

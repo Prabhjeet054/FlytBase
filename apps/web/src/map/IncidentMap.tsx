@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { dronesSeeingPoint, type LatLng } from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -10,7 +10,7 @@ import { seenNowLabel } from '../components/droneMapModel';
 import { setGroundPick, useGroundPick } from '../components/liveViewSelection';
 import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
 import { getNavigatorConnection } from '../realtime/quality';
-import { serverNow, useRealtimeStore } from '../realtime';
+import { PERSON_TRAIL_KEEP_MS, serverNow, useRealtimeStore } from '../realtime';
 import type { MapContextAction } from './contextActions';
 import { detectionPins } from './liveFeatures';
 import { loadMapPrefs, saveMapPrefs, type MapPrefs } from './layerPrefs';
@@ -23,6 +23,17 @@ import { syncScene } from './syncScene';
 import { loadStreetsStyle } from './streetsStyle';
 import { incidentTileUrls, prefetchMapTiles, shouldPrefetchTiles } from './tilePrefetch';
 import { useInjectedParticipants } from './useInjectedParticipants';
+import { PeopleFilterBar } from './PeopleFilterBar';
+import { PersonCard } from './PersonCard';
+import {
+  EMPTY_PEOPLE_FILTER,
+  filterPeople,
+  type MapPerson,
+  type PeopleFilter,
+} from './peopleModel';
+
+const PERSON_LAYERS = ['people-circles', 'people-codes', 'people-labels', 'people-heading'];
+const CLUSTER_LAYERS = ['people-cluster-circles', 'people-cluster-labels'];
 
 export interface IncidentMapProps {
   siteId?: string;
@@ -30,7 +41,12 @@ export interface IncidentMapProps {
   sessionToken?: string | null;
   location?: LatLng;
   onMapVisible?: () => void;
-  participantPositions?: ParticipantMapPosition[];
+  /** On-scene participants (remote participants are excluded by the caller). */
+  people?: MapPerson[];
+  /** This viewer's own position, for distance and bearing on person cards. */
+  viewerPosition?: LatLng | null;
+  onMessagePerson?: (participantId: string) => void;
+  onAskDroneWatch?: (participantId: string) => void;
   dronePositions?: DroneMapPosition[];
   onSelectDrone?: (droneId: string) => void;
   onSendToParamedics?: (input: { body: string; lat: number; lng: number; droneId: string }) => void;
@@ -65,11 +81,17 @@ export default function IncidentMap(props: IncidentMapProps) {
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
   const [directions, setDirections] = useState<string | null>(null);
   const incident = useRealtimeStore((state) => state.incidentState);
+  const personTrails = useRealtimeStore((state) => state.personTrails);
   const quality = useRealtimeStore((state) => state.quality);
   const offline = useViewerOffline();
   useFreshness('participantPosition', { exists: false });
   const pick = useGroundPick();
-  const injectedPeople = useInjectedParticipants();
+  const injectedRaw = useInjectedParticipants();
+  const injectedPeople = useMemo(() => (injectedRaw ? injectedRaw.map(fromInjected) : null), [injectedRaw]);
+  const [zoom, setZoom] = useState(16);
+  const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>(EMPTY_PEOPLE_FILTER);
+  const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [trailIds, setTrailIds] = useState<ReadonlySet<string>>(() => new Set());
   const siteQuery = useQuery({
     queryKey: ['site', props.siteId, props.incidentId],
     queryFn: () => getSite(props.siteId ?? '', props.incidentId, props.sessionToken),
@@ -121,6 +143,18 @@ export default function IncidentMap(props: IncidentMapProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
+    setZoom(map.getZoom());
+    return map.onZoom(setZoom);
+  }, [ready]);
+
+  const allPeople = injectedPeople ?? props.people ?? [];
+  const now = serverNow();
+  const shownPeople = filterPeople(allPeople, peopleFilter, now, !offline);
+  const selectedPerson = allPeople.find((person) => person.id === selectedPersonId) ?? null;
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
     map.setBase(prefs.base);
     map.setLayers(prefs.layers);
     saveMapPrefs(window.localStorage, prefs);
@@ -142,8 +176,13 @@ export default function IncidentMap(props: IncidentMapProps) {
       map,
       features,
       incident,
-      people: injectedPeople ?? props.participantPositions ?? [],
+      people: shownPeople,
+      zoom,
+      showPersonTrails: prefs.layers.personTrails,
+      trailIds,
       drones: props.dronePositions ?? [],
+      personTrails,
+      personTrailKeepMs: PERSON_TRAIL_KEEP_MS,
       location: props.location,
       now: serverNow(),
       viewerConnected: !offline,
@@ -161,8 +200,12 @@ export default function IncidentMap(props: IncidentMapProps) {
   }, [
     features,
     incident,
-    injectedPeople,
+    shownPeople,
+    zoom,
+    trailIds,
+    prefs.layers.personTrails,
     offline,
+    personTrails,
     pick,
     pins,
     prefs.layers.drones,
@@ -259,7 +302,7 @@ export default function IncidentMap(props: IncidentMapProps) {
         const target = event.target instanceof Element ? event.target : null;
         if (
           target?.closest(
-            '.map-tool, .map-layer-menu, .map-context-menu, .maplibregl-ctrl, .drone-map-hit, .detection-map-pin, .map-seen-popup',
+            '.map-tool, .map-layer-menu, .map-context-menu, .maplibregl-ctrl, .drone-map-hit, .detection-map-pin, .map-seen-popup, .map-card, .people-filter-bar',
           )
         ) {
           return;
@@ -267,6 +310,19 @@ export default function IncidentMap(props: IncidentMapProps) {
         const point = pointFromEvent(event);
         if (!point) return;
         setContextMenu(null);
+        const map = mapRef.current;
+        const personHit = map?.queryAt(point.x, point.y, PERSON_LAYERS)[0];
+        if (personHit && typeof personHit.properties.participantId === 'string') {
+          setSeen(null);
+          setSelectedPersonId(personHit.properties.participantId);
+          return;
+        }
+        const clusterHit = map?.queryAt(point.x, point.y, CLUSTER_LAYERS)[0];
+        if (clusterHit && map) {
+          setSeen(null);
+          map.flyTo(point.lng, point.lat, 16);
+          return;
+        }
         setSeen({
           x: point.x,
           y: point.y,
@@ -305,6 +361,47 @@ export default function IncidentMap(props: IncidentMapProps) {
         <p className="map-site-error" role="alert">
           {mapError}
         </p>
+      )}
+      <PeopleFilterBar
+        people={allPeople}
+        filter={peopleFilter}
+        onChange={setPeopleFilter}
+        onFind={(result) => {
+          mapRef.current?.flyTo(result.lng, result.lat, result.kind === 'person' ? 18 : 17);
+          if (result.participantId) setSelectedPersonId(result.participantId);
+        }}
+      />
+      {selectedPerson && (
+        <PersonCard
+          person={selectedPerson}
+          viewer={props.viewerPosition ?? null}
+          now={now}
+          viewerConnected={!offline}
+          seenBy={dronesSeeingPoint(incident, selectedPerson.lat, selectedPerson.lng, now).map(
+            (drone) => drone.name,
+          )}
+          trailShown={prefs.layers.personTrails || trailIds.has(selectedPerson.id)}
+          onMessage={
+            props.onMessagePerson ? () => props.onMessagePerson?.(selectedPerson.id) : undefined
+          }
+          onAskDroneWatch={
+            props.onAskDroneWatch ? () => props.onAskDroneWatch?.(selectedPerson.id) : undefined
+          }
+          onToggleTrail={() => {
+            if (prefs.layers.personTrails) {
+              setPrefs({ ...prefs, layers: { ...prefs.layers, personTrails: false } });
+              setTrailIds(new Set([selectedPerson.id]));
+              return;
+            }
+            setTrailIds((current) => {
+              const next = new Set(current);
+              if (next.has(selectedPerson.id)) next.delete(selectedPerson.id);
+              else next.add(selectedPerson.id);
+              return next;
+            });
+          }}
+          onClose={() => setSelectedPersonId(null)}
+        />
       )}
       <MapChrome
         prefs={prefs}
@@ -348,4 +445,21 @@ export default function IncidentMap(props: IncidentMapProps) {
       />
     </div>
   );
+}
+
+/** Test hook: injected people (perf spec) carry only names and positions. */
+function fromInjected(person: ParticipantMapPosition): MapPerson {
+  const at = person.capturedAt ?? Date.now();
+  return {
+    id: person.id,
+    displayName: person.displayName,
+    organization: '',
+    role: 'field',
+    lat: person.lat,
+    lng: person.lng,
+    source: person.source,
+    capturedAt: at,
+    receivedAt: person.receivedAt ?? at,
+    sourceConnected: person.sourceConnected ?? true,
+  };
 }

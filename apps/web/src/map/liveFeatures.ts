@@ -1,5 +1,6 @@
 import {
   computeFreshness,
+  formatAgeWords,
   type AnnotationState,
   type DroneState,
   type IncidentState,
@@ -25,10 +26,20 @@ export function peopleFeatures(
       viewerConnected,
       exists: true,
     });
+    const manual = person.source === 'manual';
+    const setAgo =
+      manual && person.capturedAt !== undefined
+        ? ` · set by hand ${formatAgeWords(now - person.capturedAt)} ago`
+        : '';
     return {
       id: person.id,
       geometry: { type: 'Point', coordinates: [person.lng, person.lat] },
-      properties: { label: person.displayName },
+      properties: {
+        participantId: person.id,
+        label: `${person.displayName}${setAgo}`,
+        manual: manual ? 1 : 0,
+        freshness: freshness.state,
+      },
       freshness: freshness.state,
     };
   });
@@ -207,4 +218,34 @@ function circleRing(lng: number, lat: number, radiusM: number): [number, number]
     ring.push([lng + Math.sin(angle) * lngScale, lat + Math.cos(angle) * latScale]);
   }
   return ring;
+}
+
+/** Short GPS track per person (last five minutes), oldest point first. */
+export function personTrailFeatures(
+  trails: Record<string, ReadonlyArray<{ lat: number; lng: number; capturedAt: number }>>,
+  people: ReadonlyArray<{ id: string }>,
+  now: number,
+  keepMs: number,
+): MapFeature[] {
+  const visible = new Set(people.map((person) => person.id));
+  return Object.entries(trails).flatMap(([participantId, points]) => {
+    if (!visible.has(participantId)) return [];
+    const recent = points.filter((point) => now - point.capturedAt <= keepMs);
+    if (recent.length < 2) return [];
+    return [
+      {
+        id: `trail:${participantId}`,
+        geometry: {
+          type: 'LineString',
+          coordinates: recent.map((point) => [point.lng, point.lat]),
+        },
+        properties: {
+          participantId,
+          points: recent.length,
+          from: recent[0]!.capturedAt,
+          to: recent[recent.length - 1]!.capturedAt,
+        },
+      },
+    ];
+  });
 }
