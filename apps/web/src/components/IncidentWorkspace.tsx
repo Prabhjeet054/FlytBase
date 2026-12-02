@@ -28,6 +28,8 @@ import { useViewerOffline } from '../hooks/useFreshness';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DroneLeavingBanner } from './DroneLeavingBanner';
 import type { LiveViewShare } from './DroneLiveView';
+import { PhotoComposer, PhotoFeedRow, PhotoUploadsTray } from '../media/PhotoComposer';
+import { photoUploader, usePhotoJobs } from '../media/photoUploader';
 import { droneColor, footprintForMap } from './droneMapModel';
 import { setGroundPick } from './liveViewSelection';
 import { pinShareLink } from '../map/pinLink';
@@ -195,11 +197,19 @@ function FullScreenAlert({
 
 function FeedPanel({
   handoverAnnouncement,
+  incidentId,
+  sessionToken,
 }: {
   handoverAnnouncement: { text: string; time: string } | null;
+  incidentId?: string;
+  sessionToken?: string | null;
 }) {
   const media = useRealtimeStore((state) => state.incidentState.media);
   const messages = useRealtimeStore((state) => state.incidentState.messages);
+  const participants = useRealtimeStore((state) => state.incidentState.participants);
+  const photos = Object.values(media)
+    .filter((item) => item.kind === 'photo')
+    .sort((left, right) => right.capturedAt - left.capturedAt);
   const snapshots = Object.values(media)
     .filter(
       (item) =>
@@ -220,6 +230,16 @@ function FeedPanel({
         <span className="feed-unread">2 NEW</span>
       </div>
       <div className="feed-list">
+        {incidentId &&
+          photos.map((item) => (
+            <PhotoFeedRow
+              key={item.id}
+              incidentId={incidentId}
+              media={item}
+              senderName={participants[item.sharedBy]?.displayName ?? 'Someone'}
+              sessionToken={sessionToken ?? null}
+            />
+          ))}
         {snapshots.map((item) => {
           const caption = Object.values(messages).find((message) =>
             message.attachments.some((attachment) => attachment.id === item.id),
@@ -550,7 +570,13 @@ function MobileContent({
       />
     );
   }
-  return <FeedPanel handoverAnnouncement={handoverAnnouncement} />;
+  return (
+    <FeedPanel
+      handoverAnnouncement={handoverAnnouncement}
+      incidentId={incidentId}
+      sessionToken={sessionToken}
+    />
+  );
 }
 
 function ActionMenu({ onAction }: { onAction: (action: string) => void }) {
@@ -636,6 +662,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const droneFocusToken = useRef(0);
   const [sheetLevel, setSheetLevel] = useState(1);
   const [shareOpen, setShareOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const uploader = photoUploader(getIncidentSessionToken);
+  const photoJobs = usePhotoJobs(uploader, incidentId);
   const [alertOpen, setAlertOpen] = useState(false);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
   const [endDialogOpen, setEndDialogOpen] = useState(false);
@@ -1110,6 +1139,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const canManageInvites =
     isOperator || selfParticipant?.role === 'owner' || selfParticipant?.role === 'commander';
   const inviteSessionToken = canManageInvites ? incidentSessionToken : null;
+  const photoTeams = (stateQuery.data?.teams ?? []).map((team) => team.name);
   const activeUrgentRaw = Object.values(realtimeMessages)
     .filter(
       (message) =>
@@ -1134,6 +1164,10 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   function handleShareAction(action: string) {
     setShareOpen(false);
     setSheetLevel(previousSheetLevel.current);
+    if (action === 'Photo sharing') {
+      setPhotoOpen(true);
+      return;
+    }
     addToast(`${action} is ready to connect.`, 'info');
   }
 
@@ -1605,7 +1639,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             prefill={messagePrefill}
           />
           <PanelDivider />
-          <FeedPanel handoverAnnouncement={handoverAnnouncement} />
+          <FeedPanel
+            handoverAnnouncement={handoverAnnouncement}
+            incidentId={incidentId}
+            sessionToken={incidentSessionToken}
+          />
           <button
             type="button"
             className="urgent-preview-button"
@@ -1683,6 +1721,18 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               />
             </div>
           </section>
+          <PhotoUploadsTray jobs={photoJobs} onDismiss={(clientId) => uploader.dismiss(clientId)} />
+          {photoOpen && (
+            <PhotoComposer
+              incidentId={incidentId}
+              {...(incident.siteId ? { siteId: incident.siteId } : {})}
+              sessionToken={incidentSessionToken}
+              {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+              teams={photoTeams}
+              uploader={uploader}
+              onClose={() => setPhotoOpen(false)}
+            />
+          )}
           <div className="share-fab-wrap">
             {shareOpen && <ActionMenu onAction={handleShareAction} />}
             <button

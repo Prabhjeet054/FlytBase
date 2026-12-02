@@ -1,3 +1,4 @@
+import { registerPhotoRoutes } from './media/photoUploads.js';
 import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
 import type { IncidentProjectionManager } from './realtime/projections.js';
 import { createHash } from 'node:crypto';
@@ -68,6 +69,11 @@ const routeContracts: RouteContract[] = [
   { method: 'DELETE', url: '/api/incidents/:id/annotations/:annotationId' },
   { method: 'POST', url: '/api/incidents/:id/wind', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/sectors/coverage' },
+  { method: 'POST', url: '/api/incidents/:id/media/uploads' },
+  { method: 'GET', url: '/api/incidents/:id/media/uploads/:uploadId' },
+  { method: 'PUT', url: '/api/incidents/:id/media/uploads/:uploadId/:part' },
+  { method: 'POST', url: '/api/incidents/:id/media/uploads/:uploadId/:part/complete' },
+  { method: 'POST', url: '/api/incidents/:id/media/:mediaId/important' },
   { method: 'POST', url: '/api/incidents/:id/snapshots' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
 ];
@@ -111,6 +117,8 @@ function urlFor(template: string, incidentId: string): string {
     droneId: '33333333-3333-4333-8333-333333333301',
     siteId: 'chemical-site',
     annotationId: '5f0d1c2e-7a3b-4c8d-9e1f-2a3b4c5d6e7f',
+    uploadId: '6a1e2d3f-8b4c-4d9e-8f20-3b4c5d6e7f80',
+    part: 'thumb',
   };
   return template.replace(/:([A-Za-z]+)/g, (_match, key: string) => {
     const value = params[key];
@@ -175,9 +183,11 @@ function createAuthorizationApp() {
     emitter: new EventEmitter(),
   } as unknown as EventStore;
   registerApiRoutes(app, config, prisma, eventStore);
-  registerAnnotationRoutes(app, prisma, eventStore, {
-    getOrLoad: vi.fn(async () => ({ annotations: {} })),
-  } as unknown as IncidentProjectionManager);
+  const projections = {
+    getOrLoad: vi.fn(async () => ({ annotations: {}, media: {} })),
+  } as unknown as IncidentProjectionManager;
+  registerAnnotationRoutes(app, prisma, eventStore, projections);
+  registerPhotoRoutes(app, prisma, eventStore, projections, config.UPLOAD_DIR);
 
   return { app, prisma, registeredRoutes, sessionFindFirst, droneFindMany, eventStore };
 }

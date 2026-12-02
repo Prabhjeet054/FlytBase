@@ -6,6 +6,7 @@ import { Server } from 'socket.io';
 import type { IncidentEvent } from '@lir/shared';
 import { z } from 'zod';
 import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
+import { registerPhotoRoutes } from './media/photoUploads.js';
 import { registerApiRoutes } from './apiRoutes.js';
 import { findSessionByToken } from './auth/incidentSession.js';
 import type { Config } from './config.js';
@@ -116,6 +117,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     () => csi,
   );
   registerAnnotationRoutes(app, prisma, eventStore, projections);
+  registerPhotoRoutes(app, prisma, eventStore, projections, config.UPLOAD_DIR);
 
   app.get('/health', async (_request, reply) => {
     try {

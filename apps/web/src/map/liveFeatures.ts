@@ -204,7 +204,16 @@ export function mediaFeatures(media: IncidentState['media']): MapFeature[] {
       {
         id: `media:${item.id}`,
         geometry: { type: 'Point', coordinates: [item.lng, item.lat] },
-        properties: { label: item.kind },
+        properties: {
+          label: item.kind,
+          mediaId: item.id,
+          kind: item.kind,
+          hasHeading: item.headingDeg !== undefined ? 1 : 0,
+          heading: item.headingDeg ?? 0,
+          important: item.important ? 1 : 0,
+          status: item.status ?? 'ready',
+          nearestFeature: item.nearestFeature ?? '',
+        },
       },
     ];
   });

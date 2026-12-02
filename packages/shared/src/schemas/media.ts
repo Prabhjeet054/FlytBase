@@ -17,6 +17,16 @@ export const mediaRefSchema = z.object({
   lng: longitudeSchema.optional(),
   headingDeg: z.number().min(0).max(360).optional(),
   capturedAt: timestampMsSchema,
+  /** Field photos: 'uploading' once the thumbnail is in, 'ready' with the full image. */
+  status: z.enum(['uploading', 'ready']).optional(),
+  accuracyM: z.number().nonnegative().optional(),
+  /** Nearest named site structure, e.g. "Building C". */
+  nearestFeature: z.string().min(1).max(120).optional(),
+  /** Callsigns of the zones the photo was taken in. */
+  zones: z.array(z.string().min(1).max(40)).max(20).optional(),
+  caption: z.string().min(1).max(500).optional(),
+  tags: z.array(z.string().min(1).max(40)).max(10).optional(),
+  important: z.boolean().optional(),
 });
 
 export type MediaKind = z.infer<typeof mediaKindSchema>;

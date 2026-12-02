@@ -6270,3 +6270,119 @@ polyline.zone-mini-new {
   border-radius: 8px;
   background: #fbbf24;
 }
+
+/* Prompt 33 — photos from the scene */
+.photo-composer {
+  position: fixed;
+  z-index: 60;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  display: grid;
+  gap: 10px;
+  max-height: 86vh;
+  padding: 16px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel, #111827);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.photo-take {
+  min-height: 56px;
+}
+
+.photo-preview {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.photo-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.photo-context {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.photo-context dt {
+  color: var(--muted, #94a3b8);
+}
+
+.photo-context dd {
+  margin: 0;
+}
+
+.photo-important {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.photo-tray {
+  position: fixed;
+  z-index: 55;
+  top: 64px;
+  right: 12px;
+  display: grid;
+  gap: 6px;
+  width: min(320px, calc(100vw - 24px));
+}
+
+.photo-job {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel, #111827);
+}
+
+.photo-job img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.photo-job div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.photo-thumb {
+  width: 64px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.photo-thumb-empty {
+  display: inline-block;
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.photo-important-row strong {
+  color: #f87171;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

@@ -39,7 +39,7 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
     'sector-overlap-line',
   ],
   pins: ['pin-circles', 'pin-glyphs', 'pin-labels'],
-  media: ['media-circles'],
+  media: ['media-circles', 'media-cameras'],
   trails: ['trail-lines'],
 };
 
@@ -539,10 +539,25 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     type: 'circle',
     source: 'media',
     paint: {
-      'circle-radius': 6,
-      'circle-color': '#a78bfa',
+      'circle-radius': ['case', ['==', ['get', 'important'], 1], 9, 6],
+      'circle-color': ['case', ['==', ['get', 'important'], 1], '#ef4444', '#a78bfa'],
       'circle-stroke-width': 2,
       'circle-stroke-color': '#0b1220',
+    },
+  });
+  // Field photos: a camera cone pointing the way the camera faced.
+  map.addLayer({
+    id: 'media-cameras',
+    type: 'symbol',
+    source: 'media',
+    filter: ['==', ['get', 'hasHeading'], 1],
+    layout: {
+      'icon-image': 'camera-cone',
+      'icon-size': 0.7,
+      'icon-rotate': ['get', 'heading'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
     },
   });
   map.addLayer({

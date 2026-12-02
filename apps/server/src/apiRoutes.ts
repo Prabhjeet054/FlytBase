@@ -1140,7 +1140,9 @@ export function registerApiRoutes(
         .type(media.mime)
         .header('content-length', file.size)
         .header('content-disposition', `inline; filename="${media.id}"`)
-        .header('x-content-type-options', 'nosniff');
+        .header('x-content-type-options', 'nosniff')
+        // The web app runs on another origin; the URL itself is signed and session-bound.
+        .header('cross-origin-resource-policy', 'cross-origin');
       return reply.send(createReadStream(file.path));
     },
   });

@@ -51,6 +51,13 @@ Technical decisions worth remembering.
 - **Alternatives:** Computing coverage in each browser from the event stream. A spatial database (PostGIS) buffer union. Storing coverage as events.
 - **Reason:** Browsers keep only five minutes of trail and position events are thinned, so client-side coverage would drop after a reload and differ between viewers. One server computation from the complete samples gives everyone the same number. A cell grid is exact enough for "32% covered" and needs no new database extension.
 
+### 2026-12-03 — Field photos: browser compression, two-part resumable upload
+
+- **Date:** 2026-12-03
+- **Decision:** Phones compress photos on a canvas before upload (long edge 1600 px, about 250 KB, plus a 320 px thumbnail of about 15 KB); canvas re-encoding drops EXIF, and position, accuracy, heading, nearest site structure and zone travel as upload metadata. The upload sends the thumbnail first, then the full image, in 64 KB chunks to `PUT /media/uploads/:uploadId/:part?offset=N`. The server accepts a chunk only at the offset it already holds and returns its progress, so after a dropped link the client continues from the last chunk the server confirmed. Each part is checked by magic bytes, re-encoded with sharp (so no metadata survives) and stored. The thumbnail completing emits `media.shared` with status `uploading`, so others see it at once; the full image re-emits it with status `ready`. "Mark as important" sends an urgent message carrying the photo to command and the chosen teams, and raises a critical alert. Signed media responses allow cross-origin embedding so the web app can show them.
+- **Alternatives:** Uploading the original file (several MB) and resizing on the server. tus or S3 multipart uploads. A new `media.updated` event type.
+- **Reason:** On a weak signal, every byte saved on the phone matters, and a 15 KB thumbnail reaches command in seconds. Offset-checked chunks make retries idempotent with no extra protocol, and re-emitting `media.shared` (the reducer upserts by media id) avoids a new event type. Upload sessions live in server memory: a server restart during an upload means sending the photo again, which is acceptable for a demo-scale deployment.
+
 ## Template
 
 Copy this block for each entry.

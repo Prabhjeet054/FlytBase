@@ -587,6 +587,34 @@ export function createAnnotation(
   );
 }
 
+export function getMediaUrl(
+  incidentId: string,
+  mediaId: string,
+  variant: 'original' | 'thumbnail',
+  sessionToken: string,
+) {
+  return request<{ url: string; expiresAt: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/media/${encodeURIComponent(mediaId)}/url?variant=${variant}`,
+    { headers: { authorization: `Bearer ${sessionToken}` } },
+  ).then((result) => ({ ...result, url: `${API_BASE_URL}${result.url}` }));
+}
+
+export function markPhotoImportant(
+  incidentId: string,
+  mediaId: string,
+  groups: readonly string[],
+  sessionToken: string,
+) {
+  return request<{ recipients: number }>(
+    `/api/incidents/${encodeURIComponent(incidentId)}/media/${encodeURIComponent(mediaId)}/important`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ groups }),
+    },
+  );
+}
+
 export interface SectorCoverageRow {
   annotationId: string;
   callsign: string;

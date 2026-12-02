@@ -165,6 +165,15 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  PHOTO_LIMITS,
+  PHOTO_TAGS,
+  chunkCount,
+  describePhotoPlace,
+  nearestSiteFeature,
+  sniffImageType,
+} from './media/photoContext.js';
+export type { PhotoTag, SiteFeatureLike } from './media/photoContext.js';
+export {
   COVERAGE_BUFFER_M,
   OVERLAP_TOLERANCE_M2,
   SECTOR_STATUSES,
