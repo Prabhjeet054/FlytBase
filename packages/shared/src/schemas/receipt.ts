@@ -14,6 +14,11 @@ export const receiptSchema = z.object({
   deliveredAt: timestampMsSchema.optional(),
   readAt: timestampMsSchema.optional(),
   ackedAt: timestampMsSchema.optional(),
+  /**
+   * Set by the server on receipts for a private message: its sender and
+   * recipients, the only people the receipt is delivered to.
+   */
+  visibleTo: z.array(uuidSchema).max(2_001).optional(),
 });
 
 export type Receipt = z.infer<typeof receiptSchema>;

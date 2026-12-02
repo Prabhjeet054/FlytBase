@@ -1,3 +1,4 @@
+import { messageIsFor } from '../messaging/audience.js';
 import { cameraFootprint } from '../geo/footprint.js';
 import { computeFreshness } from '../freshness/computeFreshness.js';
 import { haversineMeters, pointInPolygon } from '../geo.js';
@@ -31,21 +32,7 @@ function isMessageForParticipant(
   message: Message,
   participant: ParticipantState,
 ): boolean {
-  switch (message.audience.type) {
-    case 'all':
-      return true;
-    case 'direct':
-      return message.audience.participantIds.includes(participant.id);
-    case 'group':
-      return participant.team === message.audience.groupId;
-    case 'area': {
-      const zone = state.annotations[message.audience.annotationId];
-      if (!zone || zone.status !== 'active' || !participant.position) {
-        return false;
-      }
-      return annotationContainsPoint(zone, participant.position.lat, participant.position.lng);
-    }
-  }
+  return messageIsFor(state, message, participant.id);
 }
 
 export function activeZones(state: IncidentState): AnnotationState[] {

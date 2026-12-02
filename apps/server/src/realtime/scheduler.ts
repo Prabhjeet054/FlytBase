@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   Priority,
+  eventVisibleTo,
   priorityOf,
   type DroneCameraView,
   type IncidentEvent,
@@ -415,6 +416,14 @@ export class PrioritySendScheduler {
     for (const state of this.sockets.values()) {
       if (targetSocketId && state.socket.id !== targetSocketId) continue;
       if (!targetSocketId && state.incidentId !== event.incidentId) continue;
+      // Private messages reach only their audience: everyone else is told the
+      // seq is skipped, before any later event can arrive.
+      const viewer = (state.socket.data as { participantId?: unknown } | undefined)?.participantId;
+      if (!eventVisibleTo(event, typeof viewer === 'string' ? viewer : undefined)) {
+        state.pendingThinnedSeqs.add(event.seq);
+        this.flushPendingThinned(state);
+        continue;
+      }
 
       this.enqueueForSocket(state, {
         id: `${event.incidentId}:${event.seq}:${randomUUID()}`,

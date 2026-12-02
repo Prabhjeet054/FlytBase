@@ -37,6 +37,7 @@ export function createInitialState(): IncidentState {
     },
     liveShares: {},
     liveShareRequests: {},
+    groups: {},
     bookmarks: {},
     invites: {},
     handovers: [],
@@ -507,6 +508,12 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
         requestedAt,
         status: 'pending',
       };
+      break;
+    }
+
+    case 'group.created': {
+      const group = event.payload;
+      draft.groups[group.groupId] = { ...group, memberIds: [...group.memberIds] };
       break;
     }
 

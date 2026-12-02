@@ -165,6 +165,14 @@ export const liveShareStoppedPayloadSchema = z.object({
   reason: liveShareStopReasonSchema.optional(),
 });
 
+export const groupCreatedPayloadSchema = z.object({
+  groupId: uuidSchema,
+  name: z.string().min(1).max(60),
+  memberIds: z.array(uuidSchema).min(1).max(200),
+  createdBy: uuidSchema,
+  createdAt: timestampMsSchema,
+});
+
 export const liveShareRequestedPayloadSchema = z.object({
   requestId: uuidSchema,
   participantId: uuidSchema,

@@ -39,6 +39,7 @@ export const priorityByEventType = {
   'live_share.stopped': Priority.P1,
   'live_share.requested': Priority.P1,
   'live_share.declined': Priority.P1,
+  'group.created': Priority.P1,
   'bookmark.added': Priority.P1,
   'handover.note': Priority.P1,
   'position.sampled': Priority.P2,

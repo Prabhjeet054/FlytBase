@@ -18,6 +18,7 @@ import type { ParticipantMapPosition } from '../components/MapCanvas';
 import type { DroneMapPosition } from '../components/droneMapModel';
 import { directionsFromGate, gatePoint, lookingAtPlace } from '../components/liveViewModel';
 import { seenNowLabel } from '../components/droneMapModel';
+import { onMapFocus } from './mapFocus';
 import { setGroundPick, useGroundPick } from '../components/liveViewSelection';
 import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
 import { getNavigatorConnection } from '../realtime/quality';
@@ -211,6 +212,19 @@ export default function IncidentMap(props: IncidentMapProps) {
     if (!map || !ready) return;
     setZoom(map.getZoom());
     return map.onZoom(setZoom);
+  }, [ready]);
+
+  // Chips in messages and lists ask the map to show a place.
+  useEffect(() => {
+    if (!ready) return;
+    return onMapFocus((focus) => {
+      mapRef.current?.flyTo(focus.lng, focus.lat, focus.zoom);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        if (focus.annotationId) canvas.dataset.focusedAnnotation = focus.annotationId;
+        else delete canvas.dataset.focusedAnnotation;
+      }
+    });
   }, [ready]);
 
   function closeComposer() {

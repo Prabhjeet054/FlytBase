@@ -165,6 +165,19 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  audienceLabel,
+  callsignRefs,
+  eventVisibleTo,
+  groupId,
+  inAudience,
+  messageIsFor,
+  parseGroupId,
+  parseMentions,
+  redactStateFor,
+  resolveRecipients,
+} from './messaging/audience.js';
+export type { GroupKind } from './messaging/audience.js';
+export {
   KNOWLEDGE_LABELS,
   KNOWLEDGE_TYPES,
   KNOWLEDGE_WARN_RADIUS_M,
@@ -252,6 +265,7 @@ export {
   liveShareStartedPayloadSchema,
   liveShareStoppedPayloadSchema,
   liveShareRequestedPayloadSchema,
+  groupCreatedPayloadSchema,
   liveShareDeclinedPayloadSchema,
   liveShareStopReasonSchema,
   mediaSharedPayloadSchema,
@@ -371,6 +385,7 @@ export {
   liveShareStopCommandPayloadSchema,
   liveShareStopPayloadSchema,
   liveShareRequestCommandPayloadSchema,
+  groupCreateCommandPayloadSchema,
   liveShareDeclineCommandPayloadSchema,
 
   messageSendCommandPayloadSchema,

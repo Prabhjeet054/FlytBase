@@ -5,6 +5,10 @@ import {
 } from '../annotations/annotationCommand.js';
 import { randomUUID } from 'node:crypto';
 import {
+  audienceLabel,
+  parseGroupId,
+  parseMentions,
+  resolveRecipients,
   socketCommandSchema,
   type IncidentEventType,
   type SocketCommand,
@@ -199,6 +203,25 @@ async function mapCommandToEvent(
 
   switch (command.type) {
     case 'message.send': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const { audience } = command.payload;
+      if (audience.type === 'direct' && audience.participantIds.some((id) => !state.participants[id])) {
+        throw new CommandRejectedError('not_found', 'That person is not in this incident.');
+      }
+      if (audience.type === 'area' && !state.annotations[audience.annotationId]) {
+        throw new CommandRejectedError('not_found', 'That zone does not exist.');
+      }
+      if (audience.type === 'group') {
+        const group = parseGroupId(audience.groupId);
+        if (group.kind === 'custom' && !state.groups[group.value]) {
+          throw new CommandRejectedError('not_found', 'That group does not exist.');
+        }
+      }
+      // Membership is fixed now and recorded, so review knows exactly who it reached.
+      const recipients = resolveRecipients(state, audience, participantId);
+      const mentions = parseMentions(command.payload.body, state.participants).filter(
+        (id) => id !== participantId && (!recipients || recipients.includes(id)),
+      );
       return {
         eventType: 'message.sent',
         payload: {
@@ -207,6 +230,27 @@ async function mapCommandToEvent(
           incidentId,
           from: participantId,
           clientId: command.clientId,
+          createdAt: command.occurredAt ?? now,
+          ...(recipients ? { recipients } : {}),
+          audienceLabel: audienceLabel(state, audience),
+          ...(mentions.length ? { mentions } : {}),
+        },
+      };
+    }
+
+    case 'group.create': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const members = [...new Set([participantId, ...command.payload.memberIds])];
+      if (members.some((id) => !state.participants[id])) {
+        throw new CommandRejectedError('not_found', 'Everyone in a group must be in this incident.');
+      }
+      return {
+        eventType: 'group.created',
+        payload: {
+          groupId: command.payload.groupId ?? randomUUID(),
+          name: command.payload.name,
+          memberIds: members,
+          createdBy: participantId,
           createdAt: command.occurredAt ?? now,
         },
       };
@@ -260,11 +304,21 @@ async function mapCommandToEvent(
     }
 
     case 'receipt.update': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const message = state.messages[command.payload.messageId];
+      let visibleTo: string[] | undefined;
+      if (message && message.audience.type !== 'all') {
+        visibleTo = [message.from, ...(message.recipients ?? [])];
+        if (!visibleTo.includes(participantId)) {
+          throw new CommandRejectedError('not_found', 'That message was not sent to you.');
+        }
+      }
       return {
         eventType: 'receipt.updated',
         payload: {
           ...command.payload,
           participantId,
+          ...(visibleTo ? { visibleTo } : {}),
         },
       };
     }

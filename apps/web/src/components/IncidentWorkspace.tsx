@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -39,7 +39,6 @@ import { PhotoComposer, PhotoFeedRow, PhotoUploadsTray } from '../media/PhotoCom
 import { KnowledgeWatcher } from '../annotations/SiteKnowledge';
 import { photoUploader, usePhotoJobs } from '../media/photoUploader';
 import { droneColor, footprintForMap } from './droneMapModel';
-import { setGroundPick } from './liveViewSelection';
 import { pinShareLink } from '../map/pinLink';
 import { DronesPanel } from './DronesPanel';
 import { FreshnessBadge, type FreshnessState } from './FreshnessBadge';
@@ -55,6 +54,9 @@ import { LocationSharingCard } from '../position/LocationSharingCard';
 import { readLocationChoice, usePositionSharing } from '../position/usePositionSharing';
 import { buildMapPeople } from '../map/mapPeople';
 import { ZoneChangeWatcher } from '../annotations/ZoneChangeBanner';
+import { MessagingPanel, type MessageSendInput } from '../messaging/MessagingPanel';
+import { MessagingContext, useMessagingActions, type MessagingActions } from '../messaging/MessagingContext';
+import { useMessageDelivery } from '../messaging/useMessageDelivery';
 
 const IncidentMap = lazy(() => import('../map/IncidentMap'));
 const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
@@ -89,29 +91,6 @@ const feedItems = [
   },
 ];
 
-const messages = [
-  {
-    initials: 'RC',
-    name: 'Riley Chen',
-    time: '14:21',
-    text: 'At the west trail split. Moving toward sector 03 now.',
-    color: 'teal',
-  },
-  {
-    initials: 'AM',
-    name: 'Alex Morgan',
-    time: '14:18',
-    text: 'Copy. UAV 02 has eyes on the northern ridge.',
-    color: 'violet',
-  },
-  {
-    initials: 'SK',
-    name: 'Samira Khan',
-    time: '14:12',
-    text: 'Medic team staged at the lower access road.',
-    color: 'blue',
-  },
-];
 
 const tabs: { name: WorkspaceTab; icon: IconName }[] = [
   { name: 'Feed', icon: 'activity' },
@@ -323,191 +302,32 @@ function FeedPanel({
   );
 }
 
-function messageVisibleTo(
-  message: {
-    from: string;
-    audience:
-      | { type: 'all' }
-      | { type: 'direct'; participantIds: readonly string[] }
-      | { type: 'group'; groupId: string }
-      | { type: 'area' };
-  },
-  viewerId: string | undefined,
-  participants: Record<string, { team?: string | null }>,
-): boolean {
-  if (!viewerId || message.from === viewerId) return true;
-  const viewer = participants[viewerId];
-  if (!viewer) return message.audience.type === 'all';
-  switch (message.audience.type) {
-    case 'all':
-    case 'area':
-      return true;
-    case 'group':
-      return viewer.team === message.audience.groupId;
-    case 'direct':
-      return message.audience.participantIds.includes(viewerId);
-  }
-}
 
 function MessagesPanel({
   canSendUrgent = false,
-  onSendMessage,
   viewerParticipantId,
   prefill,
 }: {
   canSendUrgent?: boolean;
-  onSendMessage: (body: string, urgent: boolean) => Promise<void>;
+  onSendMessage?: (body: string, urgent: boolean) => Promise<void>;
   viewerParticipantId?: string;
   prefill?: { text: string; token: number } | null;
 }) {
-  const [draftBody, setDraftBody] = useState('');
-  useEffect(() => {
-    if (prefill) setDraftBody(prefill.text);
-  }, [prefill]);
-  const [urgentDraft, setUrgentDraft] = useState(false);
-  const incidentMessages = useRealtimeStore((state) => state.incidentState.messages);
-  const incidentParticipants = useRealtimeStore((state) => state.incidentState.participants);
-  const commandStatuses = useRealtimeStore((state) => state.commandStatuses);
-  const liveMessages = Object.values(incidentMessages)
-    .filter((message) => messageVisibleTo(message, viewerParticipantId, incidentParticipants))
-    .sort((left, right) => left.createdAt - right.createdAt);
-  const pendingOrSentCommands = Object.values(commandStatuses)
-    .filter(
-      (cmd) =>
-        cmd.type === 'message.send' &&
-        !liveMessages.some((message) => message.clientId === cmd.clientId),
-    )
-    .sort((left, right) => left.createdAt - right.createdAt);
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = draftBody.trim();
-    if (!trimmed) return;
-    const isUrgent = canSendUrgent && urgentDraft;
-    setDraftBody('');
-    setUrgentDraft(false);
-    void onSendMessage(trimmed, isUrgent);
-  }
-
+  const actions = useMessagingActions();
+  if (!actions) return null;
   return (
-    <section className="panel-section messages-panel">
-      <div className="panel-section-heading">
-        <div>
-          <h2>Messages</h2>
-          <span className="panel-subtitle">Incident channel</span>
-        </div>
-        <span className="message-online">● 6 online</span>
-      </div>
-      <div className="message-list">
-        {liveMessages.length === 0 && pendingOrSentCommands.length === 0
-          ? messages.map((message) => (
-              <article className="message-row" key={message.time}>
-                <span className={`avatar avatar-small avatar-${message.color}`}>
-                  {message.initials}
-                </span>
-                <div className="message-body">
-                  <div className="message-meta">
-                    <strong>{message.name}</strong>
-                    <time>{message.time}</time>
-                  </div>
-                  <p>{message.text}</p>
-                </div>
-              </article>
-            ))
-          : null}
-        {liveMessages.map((message) => {
-          const sender = incidentParticipants[message.from];
-          const tracked = commandStatuses[message.clientId];
-          const pinLat = message.context?.lat;
-          const pinLng = message.context?.lng;
-          const senderName = sender?.displayName ?? 'Responder';
-          const senderInitials = senderName
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((part) => part[0]?.toUpperCase() ?? '')
-            .join('');
-          return (
-            <article className="message-row" key={message.id}>
-              <span className="avatar avatar-small avatar-teal">{senderInitials || 'R'}</span>
-              <div className="message-body">
-                <div className="message-meta">
-                  <strong>{senderName}</strong>
-                  {message.priority === 'urgent' && (
-                    <span className="message-urgent-pill">URGENT</span>
-                  )}
-                  <time>
-                    {new Date(message.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                    {tracked ? ` · ${tracked.status === 'sending' ? 'Sending…' : 'Sent'}` : ''}
-                  </time>
-                </div>
-                <p>{message.body}</p>
-                {pinLat !== undefined && pinLng !== undefined && (
-                  <button
-                    type="button"
-                    className="message-pin"
-                    aria-label="Open location pin"
-                    onClick={() =>
-                      setGroundPick({
-                        lat: pinLat,
-                        lng: pinLng,
-                        droneId: message.context?.droneId ?? message.id,
-                        label: message.body,
-                      })
-                    }
-                  >
-                    Location pin
-                  </button>
-                )}
-              </div>
-            </article>
-          );
-        })}
-        {pendingOrSentCommands.map((cmd) => {
-          const payload = cmd.payload as { body?: string };
-          return (
-            <article className="message-row" key={cmd.clientId}>
-              <span className="avatar avatar-small avatar-violet">ME</span>
-              <div className="message-body">
-                <div className="message-meta">
-                  <strong>You</strong>
-                  <time>{cmd.status === 'sending' ? 'Sending…' : 'Sent'}</time>
-                </div>
-                <p>{payload.body ?? ''}</p>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-      <form className="message-composer" onSubmit={handleSubmit}>
-        <label className="sr-only" htmlFor="quick-message">
-          Write a message
-        </label>
-        <input
-          id="quick-message"
-          placeholder="Message incident…"
-          value={draftBody}
-          onChange={(event) => setDraftBody(event.target.value)}
-          required
-        />
-        {canSendUrgent && (
-          <button
-            type="button"
-            className={`message-urgent-toggle ${urgentDraft ? 'active' : ''}`}
-            aria-pressed={urgentDraft}
-            aria-label="Mark message urgent"
-            onClick={() => setUrgentDraft((current) => !current)}
-          >
-            Urgent
-          </button>
-        )}
-        <button type="submit" className="send-button" aria-label="Send message">
-          <Icon name="send" size={17} />
-        </button>
-      </form>
-    </section>
+    <MessagingPanel
+      incidentId={actions.incidentId}
+      {...(actions.siteId ? { siteId: actions.siteId } : {})}
+      sessionToken={actions.sessionToken}
+      {...(viewerParticipantId ? { viewerParticipantId } : {})}
+      canSendUrgent={canSendUrgent}
+      prefill={prefill ?? null}
+      onSend={actions.send}
+      onRead={actions.read}
+      onAck={actions.ack}
+      onCreateGroup={actions.createGroup}
+    />
   );
 }
 
@@ -1078,6 +898,53 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     });
   }, []);
 
+  const sendMessage = useCallback(async (input: MessageSendInput) => {
+    await realtimeClientRef.current?.sendCommand('message.send', {
+      audience: input.audience,
+      priority: input.urgent ? 'urgent' : 'normal',
+      requiresAck: input.urgent,
+      body: input.body,
+      attachments: input.attachments,
+      ...(input.context ? { context: input.context } : {}),
+    });
+  }, []);
+  const markMessageRead = useCallback((messageId: string) => {
+    const at = Math.round(serverNow());
+    void realtimeClientRef.current?.sendCommand('receipt.update', { messageId, deliveredAt: at, readAt: at });
+  }, []);
+  const ackMessage = useCallback((messageId: string) => {
+    const at = Math.round(serverNow());
+    void realtimeClientRef.current?.sendCommand('receipt.update', {
+      messageId,
+      deliveredAt: at,
+      readAt: at,
+      ackedAt: at,
+    });
+  }, []);
+  const createGroup = useCallback(async (name: string, memberIds: string[]) => {
+    const groupId = crypto.randomUUID();
+    await realtimeClientRef.current?.sendCommand('group.create', { groupId, name, memberIds });
+    return groupId;
+  }, []);
+  const messagingActions = useMemo<MessagingActions>(
+    () => ({
+      incidentId,
+      ...(incidentQuery.data?.incident.siteId ? { siteId: incidentQuery.data.incident.siteId } : {}),
+      sessionToken: incidentSessionToken,
+      send: sendMessage,
+      read: markMessageRead,
+      ack: ackMessage,
+      createGroup,
+    }),
+    [incidentId, incidentQuery.data?.incident.siteId, incidentSessionToken, sendMessage, markMessageRead, ackMessage, createGroup],
+  );
+  useMessageDelivery(selfIdForLive, (messageId) => {
+    void realtimeClientRef.current?.sendCommand('receipt.update', {
+      messageId,
+      deliveredAt: Math.round(serverNow()),
+    });
+  });
+
   const requestDroneStill = useCallback((droneId: string) => {
     realtimeClientRef.current?.requestVideoStill(droneId);
   }, []);
@@ -1130,7 +997,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const sendDetectionToParamedics = useCallback(
     (input: { body: string; lat: number; lng: number; droneId: string }) => {
       void realtimeClientRef.current?.sendCommand('message.send', {
-        audience: { type: 'group', groupId: 'Paramedics' },
+        audience: { type: 'group', groupId: 'org:Paramedics' },
         priority: 'normal',
         requiresAck: false,
         body: input.body,
@@ -1226,6 +1093,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }
 
   return (
+    <MessagingContext.Provider value={messagingActions}>
     <main
       className={`incident-workspace ${layoutMode}-layout ${isOperator ? 'operator-workspace' : 'participant-workspace'} ${layoutMode === 'phone' ? `sheet-level-${sheetLevel}` : ''}`}
       data-connection-state={connectionState}
@@ -1977,5 +1845,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </Suspense>
       )}
     </main>
+    </MessagingContext.Provider>
   );
 }

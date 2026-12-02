@@ -23,6 +23,7 @@ import {
   liveShareStoppedPayloadSchema,
   liveShareRequestedPayloadSchema,
   liveShareDeclinedPayloadSchema,
+  groupCreatedPayloadSchema,
   mediaSharedPayloadSchema,
   messageSentPayloadSchema,
   ownershipTransferredPayloadSchema,
@@ -149,6 +150,7 @@ export const liveShareDeclinedEventSchema = incidentEvent(
   'live_share.declined',
   liveShareDeclinedPayloadSchema,
 );
+export const groupCreatedEventSchema = incidentEvent('group.created', groupCreatedPayloadSchema);
 export const droneRequestCreatedEventSchema = incidentEvent(
   'drone_request.created',
   droneRequestCreatedPayloadSchema,
@@ -190,6 +192,7 @@ export const incidentEventSchema = z.discriminatedUnion('type', [
   liveShareStoppedEventSchema,
   liveShareRequestedEventSchema,
   liveShareDeclinedEventSchema,
+  groupCreatedEventSchema,
   droneRequestCreatedEventSchema,
   droneRequestUpdatedEventSchema,
   alertRaisedEventSchema,

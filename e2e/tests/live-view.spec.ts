@@ -120,7 +120,9 @@ test('sends a roof detection pin to the Paramedics group', async ({ page, browse
     await pin.click();
     await page.getByRole('button', { name: 'Send to Paramedics' }).click();
 
-    const received = medic.locator('.message-row', { hasText: 'roof of Building B' });
+    // It arrives in the Paramedics organisation's conversation, and only there.
+    await medic.locator('.messages-panel:visible [data-conversation="group:org:Paramedics"]').click();
+    const received = medic.locator('.messages-panel:visible .message-row', { hasText: 'roof of Building B' });
     await expect(received).toBeVisible({ timeout: 15_000 });
     await received.getByRole('button', { name: 'Open location pin' }).click();
     const marker = medic.locator('[data-ground-pick]');
@@ -187,8 +189,15 @@ async function joinIncident(
 ): Promise<void> {
   await page.goto(inviteUrl);
   await page.getByLabel('Your name').fill(name);
-  if (team) await page.getByLabel('Team / Crew (optional)').fill(team);
-  await page.getByRole('button', { name: 'Fire', exact: true }).click();
+  if (team === 'Paramedics') {
+    // Paramedics are their own organisation; "Send to Paramedics" targets it.
+    const chip = page.getByRole('button', { name: 'Paramedics', exact: true });
+    if (await chip.count()) await chip.click();
+    else await page.locator('#responder-organization').fill('Paramedics');
+  } else {
+    if (team) await page.getByLabel('Team / Crew (optional)').fill(team);
+    await page.getByRole('button', { name: 'Fire', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Join incident' }).click();
   await page.waitForURL(/\/i\/[^/]+$/);
   const coach = page.getByRole('dialog', { name: 'Quick map guide' });

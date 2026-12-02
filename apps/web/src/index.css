@@ -6571,3 +6571,14 @@ polyline.zone-mini-new {
     bottom: 148px;
   }
 }
+
+/* Messaging: conversations, chips, receipts */
+.conversation-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+.conversation-unread { margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #d92d20; color: #fff; font-size: 11px; }
+.message-unread { background: rgba(37, 99, 235, 0.06); }
+.message-team-pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #e0e7ff; color: #3730a3; }
+.message-audience, .message-receipts, .message-count { display: block; color: #667085; font-size: 11px; }
+.message-chips, .message-context-buttons, .message-suggestions, .audience-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.message-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid #d0d5dd; background: #fff; }
+.audience-picker { display: grid; gap: 10px; padding: 10px; border: 1px solid #e4e7ec; border-radius: 10px; }
+.audience-near, .audience-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

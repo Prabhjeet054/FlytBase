@@ -463,7 +463,9 @@ export class RealtimeClient {
     socket.on('events.batch', (raw: unknown) => {
       this.recordIncomingBytes(raw);
       const payload = raw as EventsBatchPayload;
-      const { gap } = this.store.getState().applyEventsBatch(payload.events);
+      const { gap } = this.store
+        .getState()
+        .applyEventsBatch(payload.events, { thinnedSeqs: this.thinnedSeqs });
       if (gap) {
         this.requestMissingRange(gap.expectedSeq);
         return;

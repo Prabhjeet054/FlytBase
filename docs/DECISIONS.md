@@ -82,3 +82,14 @@ Copy this block for each entry.
 - **Decision:**
 - **Alternatives:**
 - **Reason:**
+
+## Prompt 36 — Messaging: everyone, one person, a group, or everyone in an area
+
+- **Recipients are resolved once, on the server, at send time** and stored in `message.sent.recipients` with a readable `audienceLabel`. Group membership and positions change during an incident; review needs to know exactly who a message reached, and delivery must not depend on what the client thinks the audience is. Incident-wide messages carry no list (they include people who join later).
+- **Group ids are namespaced**: `org:Fire`, `team:Crew 1`, `custom:<uuid>` (custom groups are a `group.created` event). A bare id from older events is treated as a team or organisation name. Area groups are a zone (`area`) or a point and radius (`radius`, "within 100 m of Tank 3").
+- **The server never broadcasts a private message.** The scheduler, hello/replay batches, snapshots (`redactStateFor`) and `GET /events` all filter with `eventVisibleTo`. Sockets that may not see an event get its seq in `incident-event.thinned`, the existing "skipped on purpose" signal, so clients do not treat it as a gap (batches now honour it too).
+- **Receipts are private too**: receipts for a private message carry `visibleTo` (sender + recipients), stamped by the server, and a receipt from someone outside the audience is rejected.
+- Receipts: delivered when the event reaches the device, read after 1 s at least 60% on screen with the tab visible, acknowledged only when `requiresAck`. Mentions (`@First` or `@First Last`) are resolved on the server and limited to recipients.
+- Background notifications use the Notification API only when permission was granted (asked on first tap), for urgent, direct and @mention messages.
+- "Send to Paramedics" targets `org:Paramedics`. Messages from the console operator (organisation "Cockpit" or role operator) carry a "Drone team" badge.
+- Not covered by e2e: attaching a drone-view snapshot to a message (the button and chip exist, but exercising it needs the shared drone simulator, whose specs run serially).

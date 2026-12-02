@@ -170,7 +170,10 @@ export interface RealtimeStoreState {
     event: IncidentEvent,
     options?: { thinnedSeqs?: Set<number> },
   ) => { gap: GapRange | null };
-  applyEventsBatch: (events: IncidentEvent[]) => { gap: GapRange | null };
+  applyEventsBatch: (
+    events: IncidentEvent[],
+    options?: { thinnedSeqs?: Set<number> },
+  ) => { gap: GapRange | null };
   applyPresenceDeltas: (deltas: PresenceDeltaItem[]) => void;
   applyLiveTelemetry: (payload: {
     droneId: string;
@@ -201,6 +204,19 @@ export interface RealtimeStoreState {
   setOutbox: (commands: OutboxCommand[]) => void;
   markCommandSending: (command: OutboxCommand) => void;
   markCommandSent: (clientId: string, seq: number) => void;
+}
+
+/**
+ * Seqs the server told us it will not send (thinned positions, messages for
+ * other people) are skipped instead of being treated as a gap.
+ */
+function skipThinned(current: IncidentState, seq: number, thinnedSeqs?: Set<number>): IncidentState {
+  if (!thinnedSeqs || seq <= current.lastSeq + 1) return current;
+  for (let missing = current.lastSeq + 1; missing < seq; missing += 1) {
+    if (!thinnedSeqs.has(missing)) return current;
+  }
+  for (let missing = current.lastSeq + 1; missing < seq; missing += 1) thinnedSeqs.delete(missing);
+  return { ...current, lastSeq: seq - 1 };
 }
 
 function defaultQualityForConnection(connectionState: ConnectionState): ConnectionQuality {
@@ -323,23 +339,7 @@ export function createRealtimeStore() {
       }),
 
     applyEvent: (event, options) => {
-      let current = get().incidentState;
-      const thinnedSeqs = options?.thinnedSeqs;
-      if (thinnedSeqs && event.seq > current.lastSeq + 1) {
-        let canSkip = true;
-        for (let missing = current.lastSeq + 1; missing < event.seq; missing += 1) {
-          if (!thinnedSeqs.has(missing)) {
-            canSkip = false;
-            break;
-          }
-        }
-        if (canSkip) {
-          for (let missing = current.lastSeq + 1; missing < event.seq; missing += 1) {
-            thinnedSeqs.delete(missing);
-          }
-          current = { ...current, lastSeq: event.seq - 1 };
-        }
-      }
+      const current = skipThinned(get().incidentState, event.seq, options?.thinnedSeqs);
       try {
         const next = reduce(current, event);
         if (next !== current) {
@@ -361,12 +361,13 @@ export function createRealtimeStore() {
       }
     },
 
-    applyEventsBatch: (events) => {
+    applyEventsBatch: (events, options) => {
       let current = get().incidentState;
       let trails = get().droneTrails;
       let people = get().personTrails;
       let changed = false;
       for (const event of events) {
+        current = skipThinned(current, event.seq, options?.thinnedSeqs);
         try {
           const next = reduce(current, event);
           if (next !== current) {

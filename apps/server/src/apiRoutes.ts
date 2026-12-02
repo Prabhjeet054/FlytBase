@@ -4,7 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, resolve, sep } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
-import { deviceKindSchema, incidentTypeSchema, latLngSchema } from '@lir/shared';
+import { deviceKindSchema, eventVisibleTo, incidentTypeSchema, latLngSchema } from '@lir/shared';
 import { z } from 'zod';
 import {
   extractIncidentSessionToken,
@@ -1590,7 +1590,10 @@ export function registerApiRoutes(
       if (!request.incidentSession) {
         return reply.code(401).send({ message: 'Incident session required.' });
       }
-      const events = await eventStore.list(request.params.id, { limit: 1000 });
+      const viewer = request.incidentSession.participant.id;
+      const events = (await eventStore.list(request.params.id, { limit: 1000 })).filter((event) =>
+        eventVisibleTo(event, viewer),
+      );
       return { events, serverTime: Date.now() };
     },
   });

@@ -1,12 +1,19 @@
 import {
   GapError,
   createInitialState,
+  eventVisibleTo,
+  redactStateFor,
   eventsFetchPayloadSchema,
   helloPayloadSchema,
   reduce,
   type IncidentEvent,
   type IncidentState,
 } from '@lir/shared';
+
+function viewerOf(socket: Socket): string | undefined {
+  const id = (socket.data as { participantId?: unknown } | undefined)?.participantId;
+  return typeof id === 'string' ? id : undefined;
+}
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Socket } from 'socket.io';
@@ -192,7 +199,7 @@ export class IncidentProjectionManager {
       requestedLastSeq > state.lastSeq ||
       state.lastSeq - requestedLastSeq > SNAPSHOT_BEHIND_THRESHOLD
     ) {
-      socket.emit('snapshot', { state, lastSeq: state.lastSeq });
+      socket.emit('snapshot', { state: redactStateFor(state, viewerOf(socket)), lastSeq: state.lastSeq });
       return;
     }
 
@@ -216,7 +223,7 @@ export class IncidentProjectionManager {
     }
 
     if (state.lastSeq - (fromSeq - 1) > SNAPSHOT_BEHIND_THRESHOLD) {
-      socket.emit('snapshot', { state, lastSeq: state.lastSeq });
+      socket.emit('snapshot', { state: redactStateFor(state, viewerOf(socket)), lastSeq: state.lastSeq });
       return;
     }
 
@@ -245,7 +252,13 @@ export class IncidentProjectionManager {
       if (batch.length === 0) break;
       cursor = batch[batch.length - 1]!.seq;
       const hasMore = cursor < targetSeq && batch.length === limit;
-      socket.emit('events.batch', { events: batch, hasMore });
+      const viewer = viewerOf(socket);
+      const hidden = batch.filter((event) => !eventVisibleTo(event, viewer)).map((event) => event.seq);
+      if (hidden.length > 0) socket.emit('incident-event.thinned', { seqs: hidden });
+      socket.emit('events.batch', {
+        events: hidden.length ? batch.filter((event) => eventVisibleTo(event, viewer)) : batch,
+        hasMore,
+      });
       if (batch.length < limit) break;
     }
   }

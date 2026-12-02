@@ -148,6 +148,9 @@ export const messageSendCommandPayloadSchema = messageSchema
     from: true,
     clientId: true,
     createdAt: true,
+    recipients: true,
+    audienceLabel: true,
+    mentions: true,
   })
   .extend({
     id: uuidSchema.optional(),
@@ -192,6 +195,12 @@ export const liveShareStopCommandPayloadSchema = z.object({
   reason: z.enum(['stopped', 'time_limit', 'left', 'low_battery']).optional(),
 });
 
+export const groupCreateCommandPayloadSchema = z.object({
+  groupId: uuidSchema.optional(),
+  name: z.string().trim().min(1).max(60),
+  memberIds: z.array(uuidSchema).min(1).max(200),
+});
+
 export const liveShareRequestCommandPayloadSchema = z.object({
   requestId: uuidSchema.optional(),
   participantId: uuidSchema,
@@ -230,6 +239,7 @@ export const socketCommandSchema = z.discriminatedUnion('type', [
   commandEnvelope('live_share.stop', liveShareStopCommandPayloadSchema),
   commandEnvelope('live_share.request', liveShareRequestCommandPayloadSchema),
   commandEnvelope('live_share.decline', liveShareDeclineCommandPayloadSchema),
+  commandEnvelope('group.create', groupCreateCommandPayloadSchema),
   commandEnvelope('bookmark.add', bookmarkAddCommandPayloadSchema),
 ]);
 

@@ -18,6 +18,14 @@ export const audienceSchema = z.discriminatedUnion('type', [
     type: z.literal('area'),
     annotationId: uuidSchema,
   }),
+  /** Everyone within a distance of a point ("within 100 m of Tank 3"). */
+  z.object({
+    type: z.literal('radius'),
+    lat: latitudeSchema,
+    lng: longitudeSchema,
+    radiusM: z.number().positive().max(5_000),
+    label: z.string().trim().min(1).max(80),
+  }),
 ]);
 
 export const messageContextSchema = z.object({
@@ -41,6 +49,15 @@ export const messageSchema = z.object({
   context: messageContextSchema.optional(),
   clientId: uuidSchema,
   createdAt: timestampMsSchema,
+  /**
+   * Who the server delivered it to, resolved at send time (groups and areas
+   * change; review needs the exact list). Absent for incident-wide messages.
+   */
+  recipients: z.array(uuidSchema).max(2_000).optional(),
+  /** "Everyone", "Paramedics", "within 100 m of Tank 3"… */
+  audienceLabel: z.string().max(120).optional(),
+  /** Participants named with @name, who are notified. */
+  mentions: z.array(uuidSchema).max(50).optional(),
 });
 
 export type MessagePriority = z.infer<typeof messagePrioritySchema>;

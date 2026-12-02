@@ -132,6 +132,14 @@ export interface LiveShareState {
   stopReason?: 'stopped' | 'time_limit' | 'left' | 'disconnected' | 'low_battery';
 }
 
+export interface GroupState {
+  groupId: Uuid;
+  name: string;
+  memberIds: Uuid[];
+  createdBy: Uuid;
+  createdAt: TimestampMs;
+}
+
 export interface LiveShareRequestState {
   requestId: Uuid;
   participantId: Uuid;
@@ -182,6 +190,7 @@ export interface IncidentState {
   alerts: AlertsState;
   liveShares: Record<Uuid, LiveShareState>;
   liveShareRequests: Record<Uuid, LiveShareRequestState>;
+  groups: Record<Uuid, GroupState>;
   bookmarks: Record<Uuid, BookmarkState>;
   invites: Record<Uuid, InviteState>;
   handovers: HandoverNoteState[];
