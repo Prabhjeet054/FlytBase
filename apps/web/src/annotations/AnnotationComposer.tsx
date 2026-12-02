@@ -1,5 +1,8 @@
 import {
   CATEGORY_KINDS,
+  KNOWLEDGE_LABELS,
+  KNOWLEDGE_TYPES,
+  type KnowledgeType,
   assessStaging,
   canCreateCategory,
   type RoadLike,
@@ -33,6 +36,8 @@ export interface AnnotationDraft {
   sectorStatus?: 'unassigned' | 'assigned' | 'searching' | 'cleared' | 'needs_re_search';
   /** Split a drawn search area into this many sectors before saving. */
   split?: { count: number; mode: 'grid' | 'strips' };
+  knowledgeType?: KnowledgeType;
+  note?: string;
 }
 
 const TOOLS: readonly DrawTool[] = ['point', 'line', 'polygon', 'circle', 'feature'];
@@ -53,7 +58,10 @@ export function AnnotationComposer({
   onSubmit,
   base = null,
   staging,
+  knowledge = false,
 }: {
+  /** "Add site knowledge": a hazard note with a type, written by site staff. */
+  knowledge?: boolean;
   /** What the staging helper needs: the incident area, wind and site roads. */
   staging?: {
     areaRing: ReadonlyArray<readonly number[]> | null;
@@ -76,16 +84,21 @@ export function AnnotationComposer({
     () =>
       CATEGORY_ORDER.filter((category) => {
         if (!canCreateCategory(role, category)) return false;
+        if (knowledge) return category === 'hazard';
         if (base) return category === base.category;
         if (!drawn) return true;
         if (drawn.structureRef) return category === 'structure' || category === 'hazard';
         return CATEGORY_KINDS[category].includes(drawn.kind);
       }),
-    [base, drawn, role],
+    [base, drawn, knowledge, role],
   );
   const [category, setCategory] = useState<AnnotationCategory>(base?.category ?? 'hazard');
   const [label, setLabel] = useState(base?.label ?? '');
-  const [severity, setSeverity] = useState<Severity>((base?.severity as Severity) ?? 'caution');
+  const [severity, setSeverity] = useState<Severity>(
+    (base?.severity as Severity) ?? (knowledge ? 'critical' : 'caution'),
+  );
+  const [knowledgeType, setKnowledgeType] = useState<KnowledgeType>('hazardous_material');
+  const [note, setNote] = useState('');
   const [team, setTeam] = useState(base?.assignedTeam ?? '');
   const [forbiddenSide, setForbiddenSide] = useState<'left' | 'right' | null>(
     base?.forbiddenSide ?? null,
@@ -111,10 +124,14 @@ export function AnnotationComposer({
 
   useEffect(() => {
     if (!drawn) return;
+    if (knowledge) {
+      setCategory('hazard');
+      return;
+    }
     const first = drawn.structureRef ? 'structure' : allowed[0];
     if (first && !allowed.includes(category)) setCategory(first);
     if (drawn.structureRef) setCategory('structure');
-  }, [allowed, category, drawn]);
+  }, [allowed, category, drawn, knowledge]);
 
   const localCheck = drawn
     ? validateAnnotationGeometry(drawn.kind, drawn.geometry, { radiusM: drawn.radiusM })
@@ -125,7 +142,7 @@ export function AnnotationComposer({
     return (
       <section className="annotation-composer map-card" aria-label="Add to the map">
         <header className="annotation-composer-head">
-          <h3>{base ? `Redraw ${base.callsign ?? base.label}` : 'Add to the map'}</h3>
+          <h3>{knowledge ? 'Add site knowledge' : base ? `Redraw ${base.callsign ?? base.label}` : 'Add to the map'}</h3>
           <button type="button" className="icon-button" aria-label="Close drawing" onClick={onCancel}>
             <Icon name="close" size={16} />
           </button>
@@ -151,9 +168,12 @@ export function AnnotationComposer({
     );
   }
 
-  const structureLabel = drawn.structureRef
-    ? `${drawn.structureRef} ${label || 'at risk of failure'}`
-    : label;
+  const structureLabel = knowledge
+    ? label.trim() ||
+      `${KNOWLEDGE_LABELS[knowledgeType]}${drawn.structureRef ? ` — ${drawn.structureRef}` : ''}`
+    : drawn.structureRef
+      ? `${drawn.structureRef} ${label || 'at risk of failure'}`
+      : label;
 
   return (
     <form
@@ -162,8 +182,9 @@ export function AnnotationComposer({
       onSubmit={(event) => {
         event.preventDefault();
         if (problem || busy || (needsSide && !forbiddenSide)) return;
-        const finalLabel = (drawn.structureRef ? structureLabel : label).trim();
+        const finalLabel = (drawn.structureRef || knowledge ? structureLabel : label).trim();
         if (!finalLabel) return;
+        if (knowledge && !note.trim()) return;
         onSubmit({
           kind: drawn.kind,
           category,
@@ -176,16 +197,53 @@ export function AnnotationComposer({
           ...(base ? { supersedesId: base.id } : {}),
           ...(needsSide && forbiddenSide ? { forbiddenSide } : {}),
           ...(split ? { split } : {}),
+          ...(knowledge ? { knowledgeType, note: note.trim() } : {}),
         });
       }}
     >
       <header className="annotation-composer-head">
-        <h3>{drawn.structureRef ? `Mark ${drawn.structureRef}` : 'What is this?'}</h3>
+        <h3>
+          {knowledge
+            ? `Site knowledge${drawn.structureRef ? `: ${drawn.structureRef}` : ''}`
+            : drawn.structureRef
+              ? `Mark ${drawn.structureRef}`
+              : 'What is this?'}
+        </h3>
         <button type="button" className="icon-button" aria-label="Cancel annotation" onClick={onCancel}>
           <Icon name="close" size={16} />
         </button>
       </header>
-      <fieldset className="annotation-categories">
+      {knowledge && (
+        <>
+          <fieldset className="annotation-categories" data-knowledge-types>
+            <legend>Type</legend>
+            {KNOWLEDGE_TYPES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className="filter-chip"
+                aria-pressed={knowledgeType === item}
+                data-knowledge-type={item}
+                onClick={() => setKnowledgeType(item)}
+              >
+                {KNOWLEDGE_LABELS[item]}
+              </button>
+            ))}
+          </fieldset>
+          <label className="annotation-field">
+            <span>What should responders know?</span>
+            <textarea
+              id="knowledge-note"
+              rows={3}
+              maxLength={300}
+              value={note}
+              placeholder="Solvent store behind the east wall of W2 — do NOT open"
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+        </>
+      )}
+      <fieldset className="annotation-categories" hidden={knowledge}>
         <legend>Category</legend>
         {allowed.map((item) => (
           <button

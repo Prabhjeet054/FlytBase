@@ -165,6 +165,17 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  KNOWLEDGE_LABELS,
+  KNOWLEDGE_TYPES,
+  KNOWLEDGE_WARN_RADIUS_M,
+  SITE_HAZARD_CATEGORIES,
+  distanceToAnnotationM,
+  isCriticalKnowledge,
+  itemInSector,
+  knowledgeWarnings,
+} from './annotations/knowledge.js';
+export type { KnowledgeType, KnowledgeWarning } from './annotations/knowledge.js';
+export {
   PHOTO_LIMITS,
   PHOTO_TAGS,
   chunkCount,

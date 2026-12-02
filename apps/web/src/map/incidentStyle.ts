@@ -32,6 +32,8 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
     'zone-fill',
     'zone-line',
     'zone-labels',
+    'knowledge-critical-line',
+    'knowledge-critical-pin',
     'plume-fill',
     'wind-arrow',
     'wind-label',
@@ -182,6 +184,14 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
       'line-color': ['coalesce', ['get', 'color'], '#38bdf8'],
       'line-width': ['case', ['==', ['get', 'category'], 'no_go'], 4, 2.5],
     },
+  });
+  // Critical site knowledge stands out for everyone, the drone operator included.
+  map.addLayer({
+    id: 'knowledge-critical-line',
+    type: 'line',
+    source: 'zones',
+    filter: ['==', ['get', 'critical'], 1],
+    paint: { 'line-color': '#ef4444', 'line-width': 5, 'line-dasharray': [2, 1] },
   });
   map.addLayer({
     id: 'camera-fill',
@@ -564,6 +574,18 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     },
   });
   // People sharing their phone camera live: a red ring and a cone their way.
+  map.addLayer({
+    id: 'knowledge-critical-pin',
+    type: 'circle',
+    source: 'pins',
+    filter: ['==', ['get', 'critical'], 1],
+    paint: {
+      'circle-radius': 18,
+      'circle-color': 'rgba(239, 68, 68, 0.15)',
+      'circle-stroke-width': 3,
+      'circle-stroke-color': '#ef4444',
+    },
+  });
   map.addLayer({
     id: 'live-camera-ring',
     type: 'circle',

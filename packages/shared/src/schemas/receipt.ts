@@ -5,7 +5,7 @@ import { timestampMsSchema, uuidSchema } from './primitives.js';
  * A receipt for one subject: a message, or a no-go zone version that must be
  * confirmed as "Seen". `messageId` holds the subject id in both cases.
  */
-export const receiptSubjectSchema = z.enum(['message', 'zone']);
+export const receiptSubjectSchema = z.enum(['message', 'zone', 'knowledge']);
 
 export const receiptSchema = z.object({
   messageId: uuidSchema,

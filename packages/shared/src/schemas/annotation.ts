@@ -44,6 +44,12 @@ const annotationObjectSchema = z.object({
   structureRef: z.string().min(1).max(80).optional(),
   /** For a no-go line: which side of its drawn direction nobody may cross to. */
   forbiddenSide: z.enum(['left', 'right']).optional(),
+  /** Site knowledge (FR-4.3): what kind of thing staff are telling responders about. */
+  knowledgeType: z
+    .enum(['hazardous_material', 'shut_off', 'access_route', 'occupants', 'structural_risk', 'other'])
+    .optional(),
+  /** A short note in the author's words, shown in warnings. */
+  note: z.string().trim().min(1).max(300).optional(),
   /** Search sector progress (FR §6.2 "Search here next"). */
   sectorStatus: z
     .enum(['unassigned', 'assigned', 'searching', 'cleared', 'needs_re_search'])

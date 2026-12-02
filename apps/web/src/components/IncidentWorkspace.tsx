@@ -36,6 +36,7 @@ import {
   usePhoneLiveSender,
 } from '../live/PhoneLive';
 import { PhotoComposer, PhotoFeedRow, PhotoUploadsTray } from '../media/PhotoComposer';
+import { KnowledgeWatcher } from '../annotations/SiteKnowledge';
 import { photoUploader, usePhotoJobs } from '../media/photoUploader';
 import { droneColor, footprintForMap } from './droneMapModel';
 import { setGroundPick } from './liveViewSelection';
@@ -1249,6 +1250,19 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         />
       )}
       <DroneLeavingBanner viewerParticipantId={selfParticipant?.id} viewedDroneId={viewedDroneId} />
+      <KnowledgeWatcher
+        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+        onAck={(annotationId) => {
+          const at = Math.round(serverNow());
+          void realtimeClientRef.current?.sendCommand('receipt.update', {
+            messageId: annotationId,
+            subject: 'knowledge',
+            deliveredAt: at,
+            readAt: at,
+            ackedAt: at,
+          });
+        }}
+      />
       <ZoneChangeWatcher
         selfParticipantId={selfParticipant?.id}
         onSeen={(zoneId) => {

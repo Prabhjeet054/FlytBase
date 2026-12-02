@@ -1,5 +1,6 @@
 import {
   SECTOR_STATUS_LABELS,
+  isCriticalKnowledge,
   sectorStatus,
   type AnnotationCategory,
   type AnnotationState,
@@ -95,6 +96,7 @@ function baseProperties(annotation: AnnotationState): Record<string, string | nu
     structureRef: annotation.structureRef ?? '',
     version: annotation.version,
     status: annotation.status,
+    critical: isCriticalKnowledge(annotation) ? 1 : 0,
   };
 }
 

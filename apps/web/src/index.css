@@ -6504,3 +6504,70 @@ polyline.zone-mini-new {
   gap: 10px;
   align-items: center;
 }
+
+/* Prompt 35 — site knowledge */
+.map-knowledge-button,
+.map-knowledge-list-button {
+  position: absolute;
+  z-index: 8;
+  right: 72px;
+  bottom: 76px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.map-knowledge-list-button {
+  bottom: 128px;
+}
+
+.knowledge-warning {
+  position: fixed;
+  z-index: 85;
+  top: 12px;
+  right: 12px;
+  left: 12px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  color: #1c1917;
+  font-weight: 700;
+  border: 3px solid #7f1d1d;
+  border-radius: 14px;
+  background: #fbbf24;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  animation: knowledge-pulse 1s ease-in-out 3;
+}
+
+.knowledge-warning p {
+  flex: 1;
+  margin: 0;
+}
+
+@keyframes knowledge-pulse {
+  50% {
+    transform: scale(1.02);
+  }
+}
+
+.knowledge-list ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.knowledge-list li {
+  display: grid;
+  gap: 2px;
+}
+
+@media (max-width: 767px) {
+  .map-knowledge-button {
+    right: 64px;
+    bottom: 148px;
+  }
+}

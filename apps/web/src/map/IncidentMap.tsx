@@ -42,6 +42,7 @@ import { TOOL_FOR_KIND, type DrawResult, type DrawTool } from '../annotations/dr
 import { zoneReceiptRows } from '../annotations/ZoneChangeBanner';
 import { HotspotSuggestionCard, WindControl } from '../annotations/IncidentAreaTools';
 import { SectorAssignForm, SectorBoard, useSectorCoverage } from '../annotations/SectorTools';
+import { KnowledgeList } from '../annotations/SiteKnowledge';
 import type { MapFeature } from './featureDiff';
 import { AnnotationDrawer } from '../annotations/terraDraw';
 import { Icon } from '../components/Icon';
@@ -143,6 +144,8 @@ export default function IncidentMap(props: IncidentMapProps) {
   const drawerRef = useRef<AnnotationDrawer | null>(null);
   const drawCancel = useRef<(() => void) | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [knowledgeMode, setKnowledgeMode] = useState(false);
+  const [knowledgeListOpen, setKnowledgeListOpen] = useState(false);
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
   const [drawn, setDrawn] = useState<DrawResult | null>(null);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
@@ -215,6 +218,7 @@ export default function IncidentMap(props: IncidentMapProps) {
     drawCancel.current = null;
     setComposerOpen(false);
     setEditingBase(null);
+    setKnowledgeMode(false);
     setOverlap(null);
     setDrawTool(null);
     setDrawn(null);
@@ -654,6 +658,54 @@ export default function IncidentMap(props: IncidentMapProps) {
           <Icon name="mapPin" size={16} /> Draw
         </button>
       )}
+      {props.onSubmitAnnotation && !composerOpen && (
+        <button
+          type="button"
+          className="map-knowledge-button button button-secondary"
+          onClick={() => {
+            setSelectedAnnotationId(null);
+            setSelectedPersonId(null);
+            setKnowledgeMode(true);
+            setComposerOpen(true);
+          }}
+        >
+          <Icon name="alert" size={16} /> Add site knowledge
+        </button>
+      )}
+      {isCommand && !composerOpen && !knowledgeListOpen && (
+        <button
+          type="button"
+          className="map-knowledge-list-button button button-secondary"
+          onClick={() => setKnowledgeListOpen(true)}
+        >
+          Site warnings
+        </button>
+      )}
+      {knowledgeListOpen && !composerOpen && (
+        <KnowledgeList
+          features={features}
+          participantNames={props.participantNames ?? {}}
+          canPromote={viewerRole === 'owner'}
+          onPromote={async (feature) => {
+            if (!props.onSubmitAnnotation) return;
+            await props.onSubmitAnnotation({
+              kind: 'polygon',
+              category: 'hazard',
+              label: `${feature.properties.label} — site hazard`,
+              geometry: feature.geometry as AnnotationDraft['geometry'],
+              severity: 'critical',
+              structureRef: feature.properties.label,
+              knowledgeType: 'hazardous_material',
+              note: `${feature.properties.label}: hazardous material on the site plan.`,
+            });
+          }}
+          onSelect={(annotationId) => {
+            setKnowledgeListOpen(false);
+            setSelectedAnnotationId(annotationId);
+          }}
+          onClose={() => setKnowledgeListOpen(false)}
+        />
+      )}
       {hotspot && !composerOpen && (
         <HotspotSuggestionCard
           suggestion={{
@@ -708,6 +760,7 @@ export default function IncidentMap(props: IncidentMapProps) {
           role={viewerRole}
           base={editingBase}
           staging={{ areaRing, wind, roads }}
+          knowledge={knowledgeMode}
           teams={props.teams ?? []}
           drawing={drawTool}
           drawn={drawn}

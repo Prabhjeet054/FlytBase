@@ -65,6 +65,13 @@ Technical decisions worth remembering.
 - **Alternatives:** WebRTC peer-to-peer with the JPEG path as fallback. MediaRecorder chunks over HTTP.
 - **Reason:** One path means one freshness model, one review archive and one bandwidth policy for every camera, and it degrades to stills on the weak networks the product is for. WebRTC would give smoother video on good networks, but needs TURN servers for phones behind carrier NAT, its own freshness signals and a separate recording path. It stays an optional later step behind a flag. Share timers live in server memory, so a server restart drops them; the phone still ends its share at ten minutes on its own.
 
+### 2026-12-03 — Site knowledge is a hazard annotation; warnings are computed on each phone
+
+- **Date:** 2026-12-03
+- **Decision:** "Add site knowledge" saves a `hazard` annotation with a `knowledgeType`, a short `note`, a severity and (when picked from the site plan) a `structureRef`. Any participant may add one. Each phone decides for itself when to warn: a critical item within 30 m of its position, measured to the item's nearest edge (0 inside), or anywhere inside a search sector assigned to its team. The banner vibrates and stays until "Got it", which records a `receipt.updated` with subject `knowledge`; an acknowledged item never shows again for that person. Command's "Site warnings" list shows who has acknowledged each item, and the owner can promote a site-plan hazard (solvent, tank, chemical, fuel, gas features) to an active warning in one tap. Critical items get a red dashed outline on every map, the drone operator's included.
+- **Alternatives:** A server-side proximity service pushing alerts. A separate "knowledge" entity outside annotations. Distance to the item's centroid.
+- **Reason:** The phone already has its own position and the full annotation set, so it can warn without a round trip, even on a weak link. Reusing annotations keeps versioning, permissions and the map rendering. Receipts give command proof of who was told. Edge distance matters for long buildings: a wall 20 m away is close even when the centroid is 100 m off.
+
 ## Template
 
 Copy this block for each entry.
