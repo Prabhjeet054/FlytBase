@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { dronesSeeingPoint, type LatLng } from '@lir/shared';
+import {
+  canEditAnnotation,
+  dronesSeeingPoint,
+  isVersionedCategory,
+  zoneVersions,
+  type AnnotationState,
+  type LatLng,
+} from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { getSite } from '../api';
@@ -27,7 +34,8 @@ import { PeopleFilterBar } from './PeopleFilterBar';
 import { AnnotationCard } from '../annotations/AnnotationCard';
 import { AnnotationComposer, type AnnotationDraft } from '../annotations/AnnotationComposer';
 import { annotationPoint, siteFeatureRing } from '../annotations/annotationModel';
-import type { DrawResult, DrawTool } from '../annotations/drawTypes';
+import { TOOL_FOR_KIND, type DrawResult, type DrawTool } from '../annotations/drawTypes';
+import { zoneReceiptRows } from '../annotations/ZoneChangeBanner';
 import { AnnotationDrawer } from '../annotations/terraDraw';
 import { Icon } from '../components/Icon';
 import { PersonCard } from './PersonCard';
@@ -117,6 +125,7 @@ export default function IncidentMap(props: IncidentMapProps) {
   const [annotationError, setAnnotationError] = useState<string | null>(null);
   const [annotationBusy, setAnnotationBusy] = useState(false);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const [editingBase, setEditingBase] = useState<AnnotationState | null>(null);
   const siteQuery = useQuery({
     queryKey: ['site', props.siteId, props.incidentId],
     queryFn: () => getSite(props.siteId ?? '', props.incidentId, props.sessionToken),
@@ -177,6 +186,7 @@ export default function IncidentMap(props: IncidentMapProps) {
     drawCancel.current?.();
     drawCancel.current = null;
     setComposerOpen(false);
+    setEditingBase(null);
     setDrawTool(null);
     setDrawn(null);
     setAnnotationError(null);
@@ -220,6 +230,15 @@ export default function IncidentMap(props: IncidentMapProps) {
   const selectedAnnotation = selectedAnnotationId
     ? (incident.annotations[selectedAnnotationId] ?? null)
     : null;
+  const viewerRole = props.viewerRole ?? 'field';
+  const isCommand = viewerRole === 'owner' || viewerRole === 'commander';
+  const canChangeSelected = Boolean(
+    selectedAnnotation &&
+      selectedAnnotation.status === 'active' &&
+      isVersionedCategory(selectedAnnotation.category) &&
+      props.viewerParticipantId &&
+      canEditAnnotation(viewerRole, props.viewerParticipantId, selectedAnnotation),
+  );
 
   const allPeople = injectedPeople ?? props.people ?? [];
   const now = serverNow();
@@ -479,7 +498,8 @@ export default function IncidentMap(props: IncidentMapProps) {
       )}
       {composerOpen && (
         <AnnotationComposer
-          role={props.viewerRole ?? 'field'}
+          role={viewerRole}
+          base={editingBase}
           teams={props.teams ?? []}
           drawing={drawTool}
           drawn={drawn}
@@ -496,8 +516,22 @@ export default function IncidentMap(props: IncidentMapProps) {
           authorName={props.participantNames?.[selectedAnnotation.createdBy] ?? 'Someone'}
           now={now}
           viewer={props.viewerPosition ?? null}
-          canEdit={false}
-          versionCount={selectedAnnotation.version}
+          canEdit={canChangeSelected}
+          versionCount={zoneVersions(incident.annotations, selectedAnnotation.id).length}
+          onEdit={() => {
+            setEditingBase(selectedAnnotation);
+            setSelectedAnnotationId(null);
+            setComposerOpen(true);
+            pickTool(TOOL_FOR_KIND[selectedAnnotation.kind]);
+          }}
+          onShowHistory={() =>
+            setPrefs({ ...prefs, layers: { ...prefs.layers, previousBoundaries: true } })
+          }
+          receipts={
+            isCommand && selectedAnnotation.category === 'no_go'
+              ? zoneReceiptRows(incident, selectedAnnotation)
+              : undefined
+          }
           onDiscuss={() =>
             props.onDiscussAnnotation?.({
               ...(selectedAnnotation.callsign ? { callsign: selectedAnnotation.callsign } : {}),

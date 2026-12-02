@@ -51,6 +51,7 @@ export const messageSendPayloadSchema = messageSchema.omit({
 
 export const receiptUpdatePayloadSchema = z.object({
   messageId: uuidSchema,
+  subject: z.enum(['message', 'zone']).optional(),
   deliveredAt: timestampMsSchema.optional(),
   readAt: timestampMsSchema.optional(),
   ackedAt: timestampMsSchema.optional(),

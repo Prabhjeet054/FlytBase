@@ -30,6 +30,13 @@ Technical decisions worth remembering.
 - **Alternatives:** Letting everyone draw everything and relying on review. A per-incident permissions table. Checking only in the client.
 - **Reason:** A wrong no-go zone sends people into danger or keeps them from someone who needs help, so it must come from command. Hazards are the opposite: the person who sees the gas leak must be able to mark it at once. Checking on the server keeps an old or modified client from bypassing the rule.
 
+### 2026-12-03 — Zones are versioned, and a no-go change needs a "Seen"
+
+- **Date:** 2026-12-03
+- **Decision:** No-go zones, the incident area, search sectors and staging are never edited in place. A change appends `annotation.updated` with a new id, `version + 1` and `supersedesId`, and the reducer marks the old version `superseded`; both stay in the log, so `buildState(events, upToRecordedAt)` shows the boundary that applied at any moment. Creating or changing a no-go zone is a P0 event. Each participant confirms it with a `receipt.updated` whose `messageId` is the zone version's id and `subject` is `zone`, the same receipt that confirms urgent messages, so one receipt view serves both. A no-go line stores `forbiddenSide` (`left`/`right` of its drawn direction) and forbids that half-plane within 500 m.
+- **Alternatives:** Mutating the geometry and keeping an audit table. A separate acknowledgement event type. Drawing a polygon for "nobody past this line".
+- **Reason:** People act on the boundary they last saw; if it changes under them without a record, nobody can show who knew what and when. Reusing receipts keeps delivery proof in one place. A line with a side is what commanders actually say on the radio, and the 500 m reach stops the rule from applying across the whole map.
+
 ## Template
 
 Copy this block for each entry.

@@ -2,11 +2,14 @@ import { annotationFeatures } from '../annotations/annotationModel';
 import {
   computeFreshness,
   formatAgeWords,
+  isVersionedCategory,
+  replacedAt,
   type AnnotationState,
   type DroneState,
   type IncidentState,
 } from '@lir/shared';
 import type { SiteFeature } from '../api';
+import { clockTime } from './peopleModel';
 import type { ParticipantMapPosition } from '../components/MapCanvas';
 import { recentTrail, type DroneMapPosition } from '../components/droneMapModel';
 import { detectionLabel, lookingAtPlace } from '../components/liveViewModel';
@@ -107,6 +110,32 @@ export function zoneFeatures(annotations: readonly AnnotationState[]): {
     pins: layers.points,
     labels: layers.labels.filter((feature) => !isIncidentArea(feature)),
     incidentArea: layers.areas.filter(isIncidentArea),
+  };
+}
+
+/** Superseded zone versions, drawn dashed grey with "replaced 02:57" when asked for. */
+export function previousZoneFeatures(
+  annotations: Record<string, AnnotationState>,
+): { lines: MapFeature[]; labels: MapFeature[] } {
+  const superseded = Object.values(annotations).filter(
+    (annotation) => annotation.status === 'superseded' && isVersionedCategory(annotation.category),
+  );
+  const layers = annotationFeatures(superseded);
+  const replaced = (id: unknown) => {
+    const annotation = annotations[String(id)];
+    const at = annotation ? replacedAt(annotations, annotation) : undefined;
+    return at !== undefined ? `replaced ${clockTime(at)}` : 'replaced';
+  };
+  return {
+    lines: [...layers.areas, ...layers.lines].map((feature) => ({
+      ...feature,
+      id: `previous:${feature.id}`,
+    })),
+    labels: layers.labels.map((feature) => ({
+      ...feature,
+      id: `previous:${feature.id}`,
+      properties: { ...feature.properties, label: replaced(feature.properties.annotationId) },
+    })),
   };
 }
 

@@ -131,6 +131,20 @@ export {
   nextCallsign,
 } from './annotations/policy.js';
 export {
+  NO_GO_LINE_REACH_M,
+  VERSIONED_CATEGORIES,
+  isVersionedCategory,
+  lineSide,
+  noGoStatusText,
+  noGoZonesAt,
+  replacedAt,
+  ringAreaM2,
+  zoneChangeVerb,
+  zoneContainsPoint,
+  zoneVersions,
+} from './annotations/geofence.js';
+export type { LineSideResult, NoGoHit } from './annotations/geofence.js';
+export {
   ringSelfIntersects,
   segmentsIntersect,
   validateAnnotationGeometry,

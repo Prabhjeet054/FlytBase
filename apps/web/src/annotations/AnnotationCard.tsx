@@ -3,6 +3,7 @@ import { Icon } from '../components/Icon';
 import { clockTime, compassPoint, formatDistance } from '../map/peopleModel';
 import { distanceAndBearing } from '../map/peopleModel';
 import { CATEGORY_STYLES, SEVERITY_LABELS, annotationPoint, type Severity } from './annotationModel';
+import { ReceiptList, type ReceiptRow } from './ZoneChangeBanner';
 
 /** What an annotation says, who set it and when, and what can be done about it. */
 export function AnnotationCard({
@@ -17,7 +18,10 @@ export function AnnotationCard({
   onEdit,
   onShowHistory,
   onClose,
+  receipts,
 }: {
+  /** Command's view of who has confirmed a no-go change. */
+  receipts?: readonly ReceiptRow[];
   annotation: AnnotationState;
   authorName: string;
   now: number;
@@ -103,10 +107,13 @@ export function AnnotationCard({
         </button>
         {canEdit && onEdit && (
           <button type="button" className="button button-secondary" onClick={onEdit}>
-            <Icon name="mapPin" size={15} /> Edit
+            <Icon name="mapPin" size={15} /> Change boundary
           </button>
         )}
       </div>
+      {receipts && receipts.length > 0 && (
+        <ReceiptList title={`Who has seen ${annotation.callsign ?? 'this zone'}`} rows={receipts} />
+      )}
     </section>
   );
 }

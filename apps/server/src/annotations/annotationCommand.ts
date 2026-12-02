@@ -63,8 +63,14 @@ export function buildAnnotationEvent(input: {
       throw new AnnotationRejected('conflict', 'This annotation has already been replaced or removed.');
     }
   }
+  if (superseded && superseded.category !== payload.category) {
+    throw new AnnotationRejected('invalid_payload', 'A new version must keep the same category.');
+  }
   const check = validateAnnotationGeometry(payload.kind, payload.geometry, payload.style);
   if (!check.ok) throw new AnnotationRejected('invalid_payload', check.reason);
+  if (payload.category === 'no_go' && payload.kind === 'line' && !payload.forbiddenSide) {
+    throw new AnnotationRejected('invalid_payload', 'Choose which side of the line is forbidden.');
+  }
 
   const { id, ...rest } = payload;
   const callsign =

@@ -53,6 +53,13 @@ export function priorityOf(event: IncidentEventType | IncidentEvent): Priority {
     if (event.type === 'message.sent' && event.payload.priority === 'urgent') {
       return Priority.P0;
     }
+    // A new or changed no-go zone must reach everyone before anything else.
+    if (
+      (event.type === 'annotation.created' || event.type === 'annotation.updated') &&
+      event.payload.category === 'no_go'
+    ) {
+      return Priority.P0;
+    }
     return priorityByEventType[event.type];
   }
   return priorityByEventType[event];

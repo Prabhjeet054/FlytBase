@@ -42,6 +42,8 @@ const annotationObjectSchema = z.object({
   severity: annotationSeveritySchema.optional(),
   /** Label of the site feature this annotation is about ("Tank 3"). */
   structureRef: z.string().min(1).max(80).optional(),
+  /** For a no-go line: which side of its drawn direction nobody may cross to. */
+  forbiddenSide: z.enum(['left', 'right']).optional(),
   version: z.number().int().positive(),
   supersedesId: uuidSchema.optional(),
   status: annotationStatusSchema,

@@ -8,6 +8,7 @@ export const MAP_LAYER_IDS = [
   'media',
   'trails',
   'personTrails',
+  'previousBoundaries',
 ] as const;
 
 export type MapLayerId = (typeof MAP_LAYER_IDS)[number];
@@ -22,6 +23,7 @@ export const MAP_LAYER_LABELS: Record<MapLayerId, string> = {
   media: 'Media',
   trails: 'Drone trails',
   personTrails: 'People trails (5 min)',
+  previousBoundaries: 'Show previous boundary',
 };
 
 export interface MapPrefs {
@@ -44,6 +46,7 @@ export function defaultMapPrefs(): MapPrefs {
       media: true,
       trails: true,
       personTrails: true,
+      previousBoundaries: false,
     },
   };
 }

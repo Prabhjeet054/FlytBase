@@ -23,6 +23,7 @@ export const LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   ],
   // Person trails are filtered as data (global toggle or per-person "Show trail").
   personTrails: [],
+  previousBoundaries: ['previous-zone-line', 'previous-zone-labels'],
   drones: [],
   cameras: ['camera-fill', 'camera-line'],
   zones: ['zone-fill', 'zone-line', 'zone-labels'],
@@ -64,6 +65,8 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     'people-trails',
     'cameras',
     'trails',
+    'previous-zones',
+    'previous-zone-labels',
     'zones',
     'zone-labels',
     'pins',
@@ -116,6 +119,25 @@ export function addIncidentLayers(map: MapLibreMap, config: MapConfig): void {
     type: 'line',
     source: 'site-roads',
     paint: { 'line-color': '#cbd5e1', 'line-width': 4 },
+  });
+  map.addLayer({
+    id: 'previous-zone-line',
+    type: 'line',
+    source: 'previous-zones',
+    layout: { visibility: 'none' },
+    paint: { 'line-color': '#94a3b8', 'line-width': 2, 'line-dasharray': [2, 2] },
+  });
+  map.addLayer({
+    id: 'previous-zone-labels',
+    type: 'symbol',
+    source: 'previous-zone-labels',
+    layout: {
+      visibility: 'none',
+      'text-field': ['get', 'label'],
+      'text-font': font,
+      'text-size': 12,
+    },
+    paint: { ...halo, 'text-color': '#cbd5e1' },
   });
   map.addLayer({
     id: 'zone-fill',

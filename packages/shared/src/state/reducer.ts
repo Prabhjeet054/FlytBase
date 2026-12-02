@@ -449,6 +449,9 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
       byParticipant[receipt.participantId] = {
         messageId: receipt.messageId,
         participantId: receipt.participantId,
+        ...((existing?.subject ?? receipt.subject) !== undefined
+          ? { subject: existing?.subject ?? receipt.subject }
+          : {}),
         ...(existing?.deliveredAt !== undefined || receipt.deliveredAt !== undefined
           ? { deliveredAt: existing?.deliveredAt ?? receipt.deliveredAt }
           : {}),

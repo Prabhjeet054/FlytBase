@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import {
   devices,
@@ -364,4 +366,35 @@ export async function sourceProperties(page: Page, source: string) {
         return true;
       });
   }, source);
+}
+
+/**
+ * Rebuild incident state as it was at `upToRecordedAt` with the shared reducer
+ * (buildState), from the events the API serves. Returns annotation statuses by id.
+ */
+export async function annotationStatusesAt(
+  incidentId: string,
+  token: string,
+  upToRecordedAt?: number,
+): Promise<Record<string, string>> {
+  const response = await fetch(`${SERVER_URL}/api/incidents/${incidentId}/events`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const { events } = (await response.json()) as { events: unknown[] };
+  const file = resolve(tmpdir(), `lir-events-${incidentId}.json`);
+  writeFileSync(file, JSON.stringify(events));
+  return dbQuery<Record<string, string>>(
+    `const { buildState } = await import('@lir/shared');
+     const { readFileSync } = await import('node:fs');
+     const events = JSON.parse(readFileSync(process.env.E2E_EVENTS_FILE, 'utf8'));
+     const at = process.env.E2E_UP_TO ? Number(process.env.E2E_UP_TO) : undefined;
+     const state = buildState(events, at);
+     return Object.fromEntries(
+       Object.values(state.annotations).map((annotation) => [annotation.id, annotation.status]),
+     );`,
+    {
+      E2E_EVENTS_FILE: file,
+      ...(upToRecordedAt !== undefined ? { E2E_UP_TO: String(upToRecordedAt) } : {}),
+    },
+  );
 }

@@ -1,4 +1,4 @@
-import { dronesSeeingPoint } from '@lir/shared';
+import { dronesSeeingPoint, noGoStatusText, noGoZonesAt } from '@lir/shared';
 import { useEffect, useState } from 'react';
 import type { IncidentSummary } from '../api';
 import { useFreshness } from '../hooks/useFreshness';
@@ -43,10 +43,11 @@ export function IncidentStatusBar({
     incident.status === 'ended' ? (incident.endedAt ?? serverTime) : currentServerTime;
   const elapsedMilliseconds = endTime - incident.createdAt;
   const elapsed = formatElapsed(elapsedMilliseconds);
+  const noGo = useNoGoStatus(selfParticipantId);
 
   return (
     <div
-      className={`incident-status-bar ${compact ? 'compact' : ''}`}
+      className={`incident-status-bar ${compact ? 'compact' : ''} ${noGo ? 'inside-no-go' : ''}`}
       aria-label={`Incident ${incident.title}, ${incident.status}, elapsed ${elapsed}`}
     >
       <span className={`incident-status-pill ${incident.status}`}>
@@ -61,6 +62,11 @@ export function IncidentStatusBar({
         {elapsed}
       </time>
       <FreshnessLegend />
+      {noGo && (
+        <span className="no-go-chip" role="alert" data-no-go-status>
+          {noGo}
+        </span>
+      )}
       <WatchingChip selfParticipantId={selfParticipantId} />
     </div>
   );
@@ -86,4 +92,14 @@ function WatchingChip({ selfParticipantId }: { selfParticipantId?: string }) {
   );
   if (!label) return null;
   return <span className="watching-chip">{label}</span>;
+}
+
+/** "You are inside No-go Z-1" / "You are past the line Z-2" from my latest position. */
+function useNoGoStatus(selfParticipantId?: string): string | null {
+  const incidentState = useRealtimeStore((state) => state.incidentState);
+  const position = selfParticipantId
+    ? incidentState.participants[selfParticipantId]?.position
+    : undefined;
+  if (!position) return null;
+  return noGoStatusText(noGoZonesAt(incidentState.annotations, position));
 }

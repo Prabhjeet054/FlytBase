@@ -8,6 +8,7 @@ import {
   mediaFeatures,
   messagePins,
   personTrailFeatures,
+  previousZoneFeatures,
   trailFeatures,
   zoneFeatures,
 } from './liveFeatures';
@@ -74,6 +75,9 @@ export function syncScene(input: {
   input.map.sync('trails', trailFeatures(input.drones, input.now));
   input.map.sync('zones', zones.zones);
   input.map.sync('zone-labels', zones.labels);
+  const previous = previousZoneFeatures(input.incident.annotations);
+  input.map.sync('previous-zones', previous.lines);
+  input.map.sync('previous-zone-labels', previous.labels);
   input.map.sync('pins', [...zones.pins, ...messagePins(input.incident.messages)]);
   input.map.sync('media', mediaFeatures(input.incident.media));
   input.map.sync('incident-area', zones.incidentArea);

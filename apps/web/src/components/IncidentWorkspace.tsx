@@ -37,12 +37,13 @@ import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
 import { RealtimeDebugPanel } from './RealtimeDebugPanel';
-import { RealtimeClient, useRealtimeStore, type ConnectionState } from '../realtime';
+import { RealtimeClient, serverNow, useRealtimeStore, type ConnectionState } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 import { LocationSharingCard } from '../position/LocationSharingCard';
 import { readLocationChoice, usePositionSharing } from '../position/usePositionSharing';
 import { buildMapPeople } from '../map/mapPeople';
+import { ZoneChangeWatcher } from '../annotations/ZoneChangeBanner';
 
 const IncidentMap = lazy(() => import('../map/IncidentMap'));
 const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
@@ -1155,6 +1156,19 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     >
       <ConnectionBanner />
       <DroneLeavingBanner viewerParticipantId={selfParticipant?.id} viewedDroneId={viewedDroneId} />
+      <ZoneChangeWatcher
+        selfParticipantId={selfParticipant?.id}
+        onSeen={(zoneId) => {
+          const at = Math.round(serverNow());
+          void realtimeClientRef.current?.sendCommand('receipt.update', {
+            messageId: zoneId,
+            subject: 'zone',
+            deliveredAt: at,
+            readAt: at,
+            ackedAt: at,
+          });
+        }}
+      />
       {layoutMode === 'phone' ? (
         <header className="mobile-status-bar">
           <IncidentStatusBar

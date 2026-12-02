@@ -3,6 +3,7 @@ import {
   canCreateCategory,
   validateAnnotationGeometry,
   type AnnotationCategory,
+  type AnnotationState,
 } from '@lir/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
@@ -24,6 +25,8 @@ export interface AnnotationDraft {
   severity: Severity;
   structureRef?: string;
   assignedTeam?: string;
+  supersedesId?: string;
+  forbiddenSide?: 'left' | 'right';
 }
 
 const TOOLS: readonly DrawTool[] = ['point', 'line', 'polygon', 'circle', 'feature'];
@@ -42,7 +45,10 @@ export function AnnotationComposer({
   onPickTool,
   onCancel,
   onSubmit,
+  base = null,
 }: {
+  /** Set when drawing a new version of an existing zone. */
+  base?: AnnotationState | null;
   role: string;
   teams: readonly string[];
   drawing: DrawTool | null;
@@ -57,16 +63,21 @@ export function AnnotationComposer({
     () =>
       CATEGORY_ORDER.filter((category) => {
         if (!canCreateCategory(role, category)) return false;
+        if (base) return category === base.category;
         if (!drawn) return true;
         if (drawn.structureRef) return category === 'structure' || category === 'hazard';
         return CATEGORY_KINDS[category].includes(drawn.kind);
       }),
-    [drawn, role],
+    [base, drawn, role],
   );
-  const [category, setCategory] = useState<AnnotationCategory>('hazard');
-  const [label, setLabel] = useState('');
-  const [severity, setSeverity] = useState<Severity>('caution');
-  const [team, setTeam] = useState('');
+  const [category, setCategory] = useState<AnnotationCategory>(base?.category ?? 'hazard');
+  const [label, setLabel] = useState(base?.label ?? '');
+  const [severity, setSeverity] = useState<Severity>((base?.severity as Severity) ?? 'caution');
+  const [team, setTeam] = useState(base?.assignedTeam ?? '');
+  const [forbiddenSide, setForbiddenSide] = useState<'left' | 'right' | null>(
+    base?.forbiddenSide ?? null,
+  );
+  const needsSide = category === 'no_go' && drawn?.kind === 'line';
 
   useEffect(() => {
     if (!drawn) return;
@@ -84,7 +95,7 @@ export function AnnotationComposer({
     return (
       <section className="annotation-composer map-card" aria-label="Add to the map">
         <header className="annotation-composer-head">
-          <h3>Add to the map</h3>
+          <h3>{base ? `Redraw ${base.callsign ?? base.label}` : 'Add to the map'}</h3>
           <button type="button" className="icon-button" aria-label="Close drawing" onClick={onCancel}>
             <Icon name="close" size={16} />
           </button>
@@ -120,7 +131,7 @@ export function AnnotationComposer({
       aria-label="Describe the annotation"
       onSubmit={(event) => {
         event.preventDefault();
-        if (problem || busy) return;
+        if (problem || busy || (needsSide && !forbiddenSide)) return;
         const finalLabel = (drawn.structureRef ? structureLabel : label).trim();
         if (!finalLabel) return;
         onSubmit({
@@ -132,6 +143,8 @@ export function AnnotationComposer({
           severity,
           ...(drawn.structureRef ? { structureRef: drawn.structureRef } : {}),
           ...(category === 'search_sector' && team ? { assignedTeam: team } : {}),
+          ...(base ? { supersedesId: base.id } : {}),
+          ...(needsSide && forbiddenSide ? { forbiddenSide } : {}),
         });
       }}
     >
@@ -194,6 +207,29 @@ export function AnnotationComposer({
           </button>
         ))}
       </fieldset>
+      {needsSide && (
+        <fieldset className="annotation-severity" data-forbidden-side-picker>
+          <legend>Which side is forbidden? (facing the way you drew the line)</legend>
+          <button
+            type="button"
+            className="filter-chip"
+            aria-pressed={forbiddenSide === 'left'}
+            data-forbidden-side="left"
+            onClick={() => setForbiddenSide('left')}
+          >
+            ◀ Left side
+          </button>
+          <button
+            type="button"
+            className="filter-chip"
+            aria-pressed={forbiddenSide === 'right'}
+            data-forbidden-side="right"
+            onClick={() => setForbiddenSide('right')}
+          >
+            Right side ▶
+          </button>
+        </fieldset>
+      )}
       {category === 'search_sector' && (
         <label className="annotation-field">
           <span>Team</span>
@@ -216,7 +252,12 @@ export function AnnotationComposer({
         <button
           type="submit"
           className="button button-primary"
-          disabled={busy || Boolean(problem) || !(drawn.structureRef ? true : label.trim())}
+          disabled={
+            busy ||
+            Boolean(problem) ||
+            (needsSide && !forbiddenSide) ||
+            !(drawn.structureRef ? true : label.trim())
+          }
         >
           Save to map
         </button>
