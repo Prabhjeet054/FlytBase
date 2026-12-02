@@ -411,7 +411,8 @@ describe('dronesSeeingPoint footprints', () => {
     const state = createInitialState();
     addDrone(state, '33333333-3333-4333-8333-333333333331', 'Drone 1', 0, 400);
     addDrone(state, '33333333-3333-4333-8333-333333333332', 'Drone 2', 50, 3_000);
-    addDrone(state, '33333333-3333-4333-8333-333333333333', 'Stale Drone', 0, 10_000, 250);
+    const oldSampleAgeMs = 10_000;
+    addDrone(state, '33333333-3333-4333-8333-333333333333', 'Stale Drone', 0, oldSampleAgeMs, 250);
 
     const onlyFirst = place(-70, 0);
     const both = place(25, 0);

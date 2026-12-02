@@ -62,6 +62,7 @@ const routeContracts: RouteContract[] = [
   { method: 'POST', url: '/api/incidents/:id/drones/stream/stop', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/join-metric' },
   { method: 'POST', url: '/api/incidents/:id/positions' },
+  { method: 'POST', url: '/api/incidents/:id/snapshots' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
 ];
 

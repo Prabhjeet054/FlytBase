@@ -29,7 +29,10 @@ describe('stream health', () => {
   });
 
   it('stays delayed when telemetry has also stopped, and disconnects on link loss', () => {
-    expect(nextStreamState({ ...base, now: 16_000, lastTelemetryAt: 10_000 })).toBe('delayed');
+    const telemetryStoppedAt = 10_000;
+    expect(nextStreamState({ ...base, now: 16_000, lastTelemetryAt: telemetryStoppedAt })).toBe(
+      'delayed',
+    );
     expect(nextStreamState({ ...base, now: 16_000, linkLost: true })).toBe('disconnected');
   });
 

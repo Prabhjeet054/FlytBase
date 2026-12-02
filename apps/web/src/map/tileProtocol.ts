@@ -75,6 +75,7 @@ async function loadCachedTile(
   const response = await fetch(url, { signal: AbortSignal.any([signal, timeout]) });
   if (!response.ok) throw new Error(`Tile ${response.status} ${url}`);
   const buffer = await response.arrayBuffer();
+  const cache = await caches.open(MAP_TILE_CACHE);
   await cache.put(
     url,
     new Response(buffer.slice(0), {

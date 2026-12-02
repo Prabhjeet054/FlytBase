@@ -114,7 +114,7 @@ export function dronesSeeingPoint(
   state: IncidentState,
   lat: number,
   lng: number,
-  now: number = Date.now(),
+  now: number,
 ): DroneState[] {
   return Object.values(state.drones).filter((drone) => {
     if (!cameraIsCurrent(drone, now)) return false;
