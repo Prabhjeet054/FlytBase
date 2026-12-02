@@ -94,6 +94,21 @@ export class DroneSimulatorService {
     return this.drones.get(droneId);
   }
 
+  addDrone(profile: DroneModelProfile): SimulatedDrone {
+    const existing = this.drones.get(profile.droneId);
+    if (existing) return existing;
+    const drone = new SimulatedDrone(profile, this.now());
+    this.drones.set(profile.droneId, drone);
+    if (this.connected) {
+      this.sendJson(drone.toRegisterMessage(`reg-${drone.droneId.slice(-4)}-${this.now()}`));
+    }
+    return drone;
+  }
+
+  publishCsi(message: CsiSimToServerMessage): void {
+    this.sendJson(message);
+  }
+
   listDroneSnapshots(): DroneSnapshot[] {
     const current = this.now();
     return Array.from(this.drones.values(), (drone) => drone.getSnapshot(current));

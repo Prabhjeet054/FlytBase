@@ -1,0 +1,53 @@
+{
+  "scenario": "flood-estate",
+  "title": "Estate flood, substation water",
+  "durationMs": 1200000,
+  "speed": 20,
+  "outcomes": [
+    {
+      "id": "flood-estate:0",
+      "atMs": 0,
+      "label": "fixed water sensor online at T+0:00"
+    },
+    {
+      "id": "flood-estate:4",
+      "atMs": 0,
+      "label": "water_level_cm 8 from sensor drone at T+0:00"
+    },
+    {
+      "id": "flood-estate:5",
+      "atMs": 180000,
+      "label": "water_level_cm 25 from sensor drone at T+3:00"
+    },
+    {
+      "id": "flood-estate:6",
+      "atMs": 360000,
+      "label": "water_level_cm 48 from sensor drone at T+6:00"
+    },
+    {
+      "id": "flood-estate:7",
+      "atMs": 540000,
+      "label": "water_level_cm 80 from sensor drone at T+9:00"
+    },
+    {
+      "id": "flood-estate:8",
+      "atMs": 720000,
+      "label": "water_level_cm 120 from sensor drone at T+12:00"
+    },
+    {
+      "id": "flood-estate:9",
+      "atMs": 900000,
+      "label": "water_level_cm 165 from sensor drone at T+15:00"
+    },
+    {
+      "id": "flood-estate:10",
+      "atMs": 1200000,
+      "label": "flood timeline complete at T+20:00"
+    },
+    {
+      "id": "utility-dead-spot:dead_spot",
+      "atMs": 120000,
+      "label": "utility-dead-spot never acks urgent messages"
+    }
+  ]
+}

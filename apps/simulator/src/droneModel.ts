@@ -103,6 +103,7 @@ export class SimulatedDrone {
   private waypoint: WaypointTarget | null = null;
   private orbit: OrbitTarget | null = null;
   private readonly scheduledFieldDrops: Array<{ fieldKey: string; afterSimMs: number }> = [];
+  private extraFields: Record<string, TelemetryValue> = {};
   private linkLostUntilMs: number | null = null;
   private pendingLinkRestored = false;
   private lastKnownNowMs: number;
@@ -321,6 +322,10 @@ export class SimulatedDrone {
     return next.streamId;
   }
 
+  setTelemetryField(key: string, value: TelemetryValue): void {
+    this.extraFields = { ...this.extraFields, [key]: value };
+  }
+
   setFieldMuted(fieldKey: string, muted: boolean): void {
     if (muted) {
       this.mutedFields.add(fieldKey);
@@ -339,6 +344,14 @@ export class SimulatedDrone {
     this.lastKnownNowMs = nowMs;
     this.linkLostUntilMs = nowMs + Math.max(0, durationMs);
     this.pendingLinkRestored = true;
+    this.queuedEvents.push({
+      type: 'drone.event',
+      droneId: this.profile.droneId,
+      capturedAt: nowMs,
+      kind: 'link_lost',
+      severity: 'warning',
+      message: `${this.profile.name} telemetry link lost`,
+    });
   }
 
   setFastDrain(ratePctPerSec: number = 5): void {
@@ -792,7 +805,7 @@ export class SimulatedDrone {
   }
 
   private buildFilteredTelemetryFields(): Record<string, TelemetryValue> {
-    const all = this.buildAllTelemetryFields();
+    const all = { ...this.buildAllTelemetryFields(), ...this.extraFields };
     if (this.mutedFields.size === 0) return all;
     const filtered: Record<string, TelemetryValue> = {};
     for (const [key, value] of Object.entries(all)) {

@@ -1,0 +1,48 @@
+{
+  "scenario": "park-search",
+  "title": "Missing child at dusk",
+  "durationMs": 1800000,
+  "speed": 20,
+  "outcomes": [
+    {
+      "id": "park-search:0",
+      "atMs": 0,
+      "label": "search drone on station at T+0:00"
+    },
+    {
+      "id": "park-search:3",
+      "atMs": 180000,
+      "label": "orbiting search sectors at T+3:00"
+    },
+    {
+      "id": "park-search:4",
+      "atMs": 840000,
+      "label": "possible child detection at T+14:00"
+    },
+    {
+      "id": "park-search:5",
+      "atMs": 1800000,
+      "label": "park search timeline complete at T+30:00"
+    },
+    {
+      "id": "volunteer-4:stopped",
+      "atMs": 300000,
+      "label": "volunteer-4 stopped moving for 12 min at T+5:00"
+    },
+    {
+      "id": "volunteer-6:phone_died",
+      "atMs": 480000,
+      "label": "volunteer-6 phone died at T+8:00"
+    },
+    {
+      "id": "volunteer-8:no_go",
+      "atMs": 600000,
+      "label": "volunteer-8 entered no-go zone at T+10:00"
+    },
+    {
+      "id": "volunteer-12:dead_spot",
+      "atMs": 220000,
+      "label": "volunteer-12 never acks urgent messages"
+    }
+  ]
+}

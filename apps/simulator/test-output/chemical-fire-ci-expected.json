@@ -1,0 +1,68 @@
+{
+  "scenario": "chemical-fire",
+  "title": "Chemical storage fire",
+  "durationMs": 2700000,
+  "speed": 20,
+  "outcomes": [
+    {
+      "id": "chemical-fire:4",
+      "atMs": 150000,
+      "label": "fire started at Tank 3 at T+2:30"
+    },
+    {
+      "id": "chemical-fire:5",
+      "atMs": 150000,
+      "label": "fire hotspot detected at T+2:30"
+    },
+    {
+      "id": "chemical-fire:6",
+      "atMs": 240000,
+      "label": "fire polygon growing at T+4:00"
+    },
+    {
+      "id": "chemical-fire:7",
+      "atMs": 240000,
+      "label": "fire hotspot growing at T+4:00"
+    },
+    {
+      "id": "chemical-fire:8",
+      "atMs": 300000,
+      "label": "wind shifted at T+5:00"
+    },
+    {
+      "id": "chemical-fire:10",
+      "atMs": 360000,
+      "label": "person_on_roof detected at T+6:00"
+    },
+    {
+      "id": "chemical-fire:11",
+      "atMs": 720000,
+      "label": "second drone launched at T+12:00"
+    },
+    {
+      "id": "chemical-fire:12",
+      "atMs": 1200000,
+      "label": "battery drain triggers RTH at T+20:00"
+    },
+    {
+      "id": "chemical-fire:13",
+      "atMs": 1500000,
+      "label": "link loss for 20 s at T+25:00"
+    },
+    {
+      "id": "chemical-fire:14",
+      "atMs": 1800000,
+      "label": "thermal stream frozen for 40 s at T+30:00"
+    },
+    {
+      "id": "chemical-fire:15",
+      "atMs": 2700000,
+      "label": "chemical fire timeline complete at T+45:00"
+    },
+    {
+      "id": "hazmat-dead-spot:dead_spot",
+      "atMs": 180000,
+      "label": "hazmat-dead-spot never acks urgent messages"
+    }
+  ]
+}

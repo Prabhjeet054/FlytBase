@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { toEnu, type LatLng, type Vec3 } from '@lir/shared';
+import { scenarioFire, scenarioGrowth, scenarioPeople, scenarioWind } from './worldScenario.js';
 
 export const SITE_WIND_MPS = { east: 2.2, north: -3.4 };
 
@@ -56,6 +57,7 @@ const site = JSON.parse(
 ) as SiteFile;
 
 const origin = site.properties.center;
+export const SITE_ORIGIN = origin;
 
 function ring(coordinates: number[][]): Vec3[] {
   const unique = coordinates.slice(0, -1);
@@ -199,13 +201,20 @@ export function sceneAt(timeSec: number): SiteScene {
       });
     }
   }
-  const growth = 1 + Math.min(1.6, Math.max(0, timeSec) / 45);
+  const firePoint = scenarioFire(fire);
+  const wind = scenarioWind();
+  const growth = scenarioGrowth(1 + Math.min(1.6, Math.max(0, timeSec) / 45));
   [4, 8, 13].forEach((radius, index) => {
     const wobble = 1 + 0.14 * Math.sin(timeSec * 9 + index);
     polys.push({
       id: `fire:${index}`,
       kind: 'fire',
-      points: circle(fire, radius * growth * (index === 0 ? 1 : wobble), 0.4 + index * 0.3, 12),
+      points: circle(
+        firePoint,
+        radius * growth * (index === 0 ? 1 : wobble),
+        0.4 + index * 0.3,
+        12,
+      ),
       heat: 0.82 + index * 0.06 + 0.08 * Math.sin(timeSec * 17 + index),
     });
   });
@@ -222,8 +231,8 @@ export function sceneAt(timeSec: number): SiteScene {
       kind: 'smoke',
       points: circle(
         {
-          x: fire.x + SITE_WIND_MPS.east * age,
-          y: fire.y + SITE_WIND_MPS.north * age,
+          x: firePoint.x + wind.east * age,
+          y: firePoint.y + wind.north * age,
           z: 6 + age * 0.8,
         },
         8 + age * 0.35,
@@ -238,26 +247,27 @@ export function sceneAt(timeSec: number): SiteScene {
     {
       id: 'person:ground',
       kind: 'person',
-      at: { x: fire.x + 10, y: fire.y - 4, z: 1.6 },
+      at: { x: firePoint.x + 10, y: firePoint.y - 4, z: 1.6 },
       radiusM: 0.8,
       heat: 0.93,
     },
     {
       id: 'hotspot:0',
       kind: 'hotspot',
-      at: { x: fire.x - 16, y: fire.y + 6, z: 0.4 },
+      at: { x: firePoint.x - 16, y: firePoint.y + 6, z: 0.4 },
       radiusM: 1.6,
       heat: 0.84,
     },
     {
       id: 'hotspot:1',
       kind: 'hotspot',
-      at: { x: fire.x + 18, y: fire.y + 2, z: 0.4 },
+      at: { x: firePoint.x + 18, y: firePoint.y + 2, z: 0.4 },
       radiusM: 1.4,
       heat: 0.78,
     },
+    ...scenarioPeople(),
   ];
-  return { origin, polys, points, roofPerson, fire };
+  return { origin, polys, points, roofPerson, fire: firePoint };
 }
 
 export function poseAbove(

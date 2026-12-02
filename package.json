@@ -12,6 +12,7 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "sim": "pnpm --filter @lir/simulator exec tsx src/cli.ts",
     "test:e2e": "pnpm --filter @lir/e2e test",
     "e2e:report": "pnpm --filter @lir/e2e report"
   },

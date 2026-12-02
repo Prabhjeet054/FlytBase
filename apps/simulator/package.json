@@ -12,6 +12,7 @@
   "dependencies": {
     "@lir/shared": "workspace:*",
     "@napi-rs/canvas": "^1.2.1",
+    "socket.io-client": "^4.8.4",
     "ws": "8.23.1"
   },
   "devDependencies": {
