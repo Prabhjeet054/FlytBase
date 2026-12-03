@@ -165,6 +165,25 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  DRONE_REQUEST_KIND_LABELS,
+  DRONE_TEAM_ROLES,
+  FOLLOW_LOST_AFTER_MS,
+  MIN_SUGGEST_BATTERY_PCT,
+  droneBatteryPct,
+  droneCoversTarget,
+  droneIsLive,
+  dronesViewingPoint,
+  REQUEST_TELEMETRY_MAX_AGE_MS,
+  droneRequestInvolves,
+  droneRequestQueue,
+  droneRequestStatusText,
+  isDroneTeamRole,
+  requestIsActive,
+  requestTargetLabel,
+  requestTargetPoints,
+  suggestDrone,
+} from './droneRequests/requests.js';
+export {
   FEED_EVENT_TYPES,
   FEED_FILTERS,
   FEED_FILTER_LABELS,
@@ -251,12 +270,17 @@ export type { Drone } from './schemas/drone.js';
 export {
   droneRequestKindSchema,
   droneRequestSchema,
+  droneRequestUrgencySchema,
+  droneSuggestionReasonSchema,
+  droneRequestCoverageSchema,
   droneRequestStatusSchema,
   droneRequestTargetSchema,
   droneRequestTimestampsSchema,
 } from './schemas/drone-request.js';
 export type {
   DroneRequest,
+  DroneRequestUrgency,
+  DroneSuggestionReason,
   DroneRequestKind,
   DroneRequestStatus,
   DroneRequestTarget,
@@ -376,8 +400,18 @@ export {
   QUICK_REPLIES,
   messageTagSchema,
 } from './schemas/message.js';
-export type { Audience, Message, MessageContext, MessagePriority, MessageTag } from './schemas/message.js';
-export { participantRoleSchema, participantSchema, phoneNumberSchema } from './schemas/participant.js';
+export type {
+  Audience,
+  Message,
+  MessageContext,
+  MessagePriority,
+  MessageTag,
+} from './schemas/message.js';
+export {
+  participantRoleSchema,
+  participantSchema,
+  phoneNumberSchema,
+} from './schemas/participant.js';
 export type { Participant, ParticipantRole } from './schemas/participant.js';
 export { positionSchema } from './schemas/position.js';
 export type { Position } from './schemas/position.js';
@@ -402,6 +436,7 @@ export {
   commandAckPayloadSchema,
   commandErrorPayloadSchema,
   droneRequestCommandPayloadSchema,
+  droneRequestUpdateCommandPayloadSchema,
   droneRequestSubmitPayloadSchema,
   eventsBatchPayloadSchema,
   eventsFetchPayloadSchema,
@@ -414,7 +449,6 @@ export {
   liveShareRequestCommandPayloadSchema,
   groupCreateCommandPayloadSchema,
   liveShareDeclineCommandPayloadSchema,
-
   messageSendCommandPayloadSchema,
   messageResendCommandPayloadSchema,
   messageSendPayloadSchema,

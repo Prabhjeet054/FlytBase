@@ -61,6 +61,7 @@ const routeContracts: RouteContract[] = [
   { method: 'POST', url: '/api/incidents/:id/drones/:droneId/attach', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/drones/:droneId/detach', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/events' },
+  { method: 'GET', url: '/api/incidents/:id/drone-requests', ownerOnly: true },
   { method: 'GET', url: '/api/incidents/:id/realtime-stats', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/drones/stream/start', ownerOnly: true },
   { method: 'POST', url: '/api/incidents/:id/drones/stream/stop', ownerOnly: true },

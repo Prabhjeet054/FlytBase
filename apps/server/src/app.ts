@@ -18,6 +18,7 @@ import { IncidentProjectionManager } from './realtime/projections.js';
 import { droneStreamRoom } from './realtime/rooms.js';
 import { PrioritySendScheduler } from './realtime/scheduler.js';
 import { FrameArchive } from './csi/frameArchive.js';
+import { DroneRequestWatcher } from './droneRequests/droneRequestWatcher.js';
 import { UrgentEscalator } from './messaging/urgentEscalator.js';
 import { registerVoiceRoutes } from './media/voiceNotes.js';
 import { PhoneLiveShares } from './liveShare/phoneLive.js';
@@ -135,10 +136,14 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     projections,
     pushUrgent: (participantId, message) => {
       for (const socketId of participantSockets.get(participantId) ?? []) {
-        io.sockets.sockets.get(socketId)?.emit('urgent.pending', { messages: [message], escalated: true });
+        io.sockets.sockets
+          .get(socketId)
+          ?.emit('urgent.pending', { messages: [message], escalated: true });
       }
     },
   });
+
+  const droneRequestWatcher = new DroneRequestWatcher({ eventStore, projections });
 
   app.get('/health', async (_request, reply) => {
     try {
@@ -207,8 +212,8 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       void urgentFirst
         .then(() => projections.handleHello(socket, payload))
         .catch((error: unknown) => {
-        app.log.error({ err: error, incidentId }, 'socket hello failed');
-      });
+          app.log.error({ err: error, incidentId }, 'socket hello failed');
+        });
     });
 
     socket.on('events.fetch', (payload: unknown) => {
@@ -347,7 +352,8 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
         })
         .catch((error: unknown) => {
           app.log.error({ err: error, incidentId }, 'phone live frame failed');
-          if (typeof ack === 'function') (ack as (value: unknown) => void)({ ok: false, code: 'error' });
+          if (typeof ack === 'function')
+            (ack as (value: unknown) => void)({ ok: false, code: 'error' });
         });
     });
 
@@ -379,9 +385,11 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       participantSockets.delete(participantId);
       // A live view never outlives the page sending it.
       if (!closing) {
-        void phoneLive.stopForParticipant(incidentId, participantId, 'disconnected').catch((error: unknown) => {
-          app.log.error({ err: error, incidentId }, 'stopping live view failed');
-        });
+        void phoneLive
+          .stopForParticipant(incidentId, participantId, 'disconnected')
+          .catch((error: unknown) => {
+            app.log.error({ err: error, incidentId }, 'stopping live view failed');
+          });
       }
       if (closing || removedParticipants.has(participantId) || endedIncidents.has(incidentId))
         return;
@@ -482,9 +490,10 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
       }
     }
     scheduler.enqueueIncidentEvent(event);
-    if (event.type === 'drone_request.created') {
+    if (event.type === 'drone_request.created' || event.type === 'drone_request.updated') {
       csi.notifyDroneRequest(event);
     }
+    droneRequestWatcher.handleEvent(event);
     if (event.type === 'incident.ended') {
       endedIncidents.add(event.incidentId);
       const room = `incident:${event.incidentId}`;
@@ -513,6 +522,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     closing = true;
     phoneLive.close();
     urgentEscalator.close();
+    droneRequestWatcher.close();
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
     scheduler.close();

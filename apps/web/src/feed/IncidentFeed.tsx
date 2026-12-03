@@ -27,6 +27,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { focusMap } from '../map/mapFocus';
 import { PhotoFeedRow } from '../media/PhotoComposer';
 import { serverNow, useRealtimeStore, type RealtimeClient } from '../realtime';
+import { askDrone } from '../droneRequests/askDrone';
 import { MiniMap } from './MiniMap';
 import { useFeedEvents } from './useFeedEvents';
 
@@ -229,6 +230,27 @@ const FeedRow = memo(function FeedRow({
           </span>
         )}
         {annotation?.geometry && showDetail && <MiniMap annotation={annotation} />}
+        {showDetail &&
+          (entry.kind === 'detection' || entry.kind === 'snapshot') &&
+          entry.lat !== undefined &&
+          entry.lng !== undefined && (
+            <button
+              type="button"
+              className="button button-secondary feed-revisit"
+              onClick={(event) => {
+                event.stopPropagation();
+                askDrone({
+                  kind: 'revisit_detection',
+                  target: { lat: entry.lat!, lng: entry.lng! },
+                  targetLabel: entry.title,
+                  note: 'Show me this again',
+                  ...(entry.mediaId ? { sourceMediaId: entry.mediaId } : {}),
+                });
+              }}
+            >
+              <Icon name="drone" size={13} /> Show me this again
+            </button>
+          )}
         {photo && showDetail && (
           <PhotoFeedRow
             incidentId={incidentId}

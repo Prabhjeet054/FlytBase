@@ -255,8 +255,10 @@ export class CsiGateway {
     void this.archive.noteInterestForDrone(incidentId, droneId, at);
   }
 
+  /** Tell the simulator stand-in about new requests and accepted ones (Cockpit flies the drone). */
   notifyDroneRequest(event: IncidentEvent): void {
-    if (event.type !== 'drone_request.created') return;
+    if (event.type !== 'drone_request.created' && event.type !== 'drone_request.updated') return;
+    if (event.type === 'drone_request.updated' && event.payload.status !== 'accepted') return;
     const notify: CsiServerRequestNotify = {
       type: 'server.request.notify',
       incidentId: event.incidentId,
@@ -267,6 +269,8 @@ export class CsiGateway {
       ...(event.payload.assignedDroneId !== undefined
         ? { assignedDroneId: event.payload.assignedDroneId }
         : {}),
+      status: event.payload.status,
+      ...(event.payload.targetLabel ? { targetLabel: event.payload.targetLabel } : {}),
       createdAt: event.payload.timestamps.createdAt,
     };
     const encoded = JSON.stringify(notify);

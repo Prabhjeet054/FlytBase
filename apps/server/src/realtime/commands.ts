@@ -7,13 +7,18 @@ import { randomUUID } from 'node:crypto';
 import {
   URGENT_MAX_CHARS,
   audienceLabel,
+  isDroneTeamRole,
   isUrgentOrder,
   messageIsFor,
   parseGroupId,
   parseMentions,
+  requestIsActive,
+  requestTargetLabel,
   resolveRecipients,
   socketCommandSchema,
+  suggestDrone,
   unacknowledged,
+  type DroneRequest,
   type IncidentEventType,
   type SocketCommand,
   type SocketCommandOf,
@@ -209,7 +214,10 @@ async function mapCommandToEvent(
     case 'message.send': {
       const state = await deps.projections.getOrLoad(incidentId);
       const { audience } = command.payload;
-      if (audience.type === 'direct' && audience.participantIds.some((id) => !state.participants[id])) {
+      if (
+        audience.type === 'direct' &&
+        audience.participantIds.some((id) => !state.participants[id])
+      ) {
         throw new CommandRejectedError('not_found', 'That person is not in this incident.');
       }
       if (audience.type === 'area' && !state.annotations[audience.annotationId]) {
@@ -225,13 +233,19 @@ async function mapCommandToEvent(
       const isMayday = tag === 'mayday';
       if (isMayday) {
         // Nearby people need a location; without one it still reaches command.
-        const located = command.payload.context?.lat !== undefined && command.payload.context.lng !== undefined;
+        const located =
+          command.payload.context?.lat !== undefined && command.payload.context.lng !== undefined;
         if (!(audience.type === 'radius' && located) && audience.type !== 'command') {
-          throw new CommandRejectedError('invalid', 'A MAYDAY goes to command and, with a location, people nearby.');
+          throw new CommandRejectedError(
+            'invalid',
+            'A MAYDAY goes to command and, with a location, people nearby.',
+          );
         }
       }
       if (tag === 'quick_reply') {
-        const original = command.payload.replyTo ? state.messages[command.payload.replyTo] : undefined;
+        const original = command.payload.replyTo
+          ? state.messages[command.payload.replyTo]
+          : undefined;
         if (!original || !messageIsFor(state, original, participantId)) {
           throw new CommandRejectedError('not_found', 'That message does not exist.');
         }
@@ -244,7 +258,10 @@ async function mapCommandToEvent(
           throw new CommandRejectedError('forbidden', 'Only command can send urgent orders.');
         }
         if (command.payload.body.length > URGENT_MAX_CHARS) {
-          throw new CommandRejectedError('invalid', `Urgent orders are at most ${URGENT_MAX_CHARS} characters.`);
+          throw new CommandRejectedError(
+            'invalid',
+            `Urgent orders are at most ${URGENT_MAX_CHARS} characters.`,
+          );
         }
       }
       // Membership is fixed now and recorded, so review knows exactly who it
@@ -252,7 +269,10 @@ async function mapCommandToEvent(
       let recipients =
         audience.type === 'all' && command.payload.priority === 'urgent'
           ? Object.values(state.participants)
-              .filter((participant) => participant.id !== participantId && participant.leftAt === undefined)
+              .filter(
+                (participant) =>
+                  participant.id !== participantId && participant.leftAt === undefined,
+              )
               .map((participant) => participant.id)
               .sort()
           : resolveRecipients(state, audience, participantId);
@@ -299,7 +319,12 @@ async function mapCommandToEvent(
       }
       return {
         eventType: 'message.escalated',
-        payload: { messageId: message.id, participantIds: targets, escalatedAt: now, by: participantId },
+        payload: {
+          messageId: message.id,
+          participantIds: targets,
+          escalatedAt: now,
+          by: participantId,
+        },
       };
     }
 
@@ -307,7 +332,10 @@ async function mapCommandToEvent(
       const state = await deps.projections.getOrLoad(incidentId);
       const members = [...new Set([participantId, ...command.payload.memberIds])];
       if (members.some((id) => !state.participants[id])) {
-        throw new CommandRejectedError('not_found', 'Everyone in a group must be in this incident.');
+        throw new CommandRejectedError(
+          'not_found',
+          'Everyone in a group must be in this incident.',
+        );
       }
       return {
         eventType: 'group.created',
@@ -389,20 +417,76 @@ async function mapCommandToEvent(
     }
 
     case 'drone_request.submit': {
-      return {
-        eventType: 'drone_request.created',
-        payload: {
-          id: command.payload.id ?? randomUUID(),
-          kind: command.payload.kind,
-          target: command.payload.target,
-          note: command.payload.note,
-          status: 'open',
-          requestedBy: participantId,
-          timestamps: {
-            createdAt: command.occurredAt ?? now,
-          },
-        },
+      const state = await deps.projections.getOrLoad(incidentId);
+      const { target } = command.payload;
+      if ('annotationId' in target && !state.annotations[target.annotationId]) {
+        throw new CommandRejectedError('not_found', 'That place is no longer on the map.');
+      }
+      if ('participantId' in target && !state.participants[target.participantId]) {
+        throw new CommandRejectedError('not_found', 'That person is not in this incident.');
+      }
+      if (
+        'team' in target &&
+        !Object.values(state.participants).some((person) => person.team === target.team)
+      ) {
+        throw new CommandRejectedError('not_found', 'Nobody is on that team.');
+      }
+      // The system picks the drone (§6.5): the requester never has to choose.
+      const suggestion = suggestDrone(state, target, now);
+      const request: DroneRequest = {
+        id: command.payload.id ?? randomUUID(),
+        kind: command.payload.kind,
+        target,
+        note: command.payload.note,
+        status: 'open',
+        requestedBy: participantId,
+        timestamps: { createdAt: command.occurredAt ?? now },
+        urgency: command.payload.urgency ?? 'normal',
+        suggestionReason: suggestion.reason,
+        ...(suggestion.droneId ? { suggestedDroneId: suggestion.droneId } : {}),
+        ...(command.payload.sourceMediaId ? { sourceMediaId: command.payload.sourceMediaId } : {}),
       };
+      request.targetLabel = command.payload.targetLabel ?? requestTargetLabel(state, request);
+      return { eventType: 'drone_request.created', payload: request };
+    }
+
+    case 'drone_request.update': {
+      if (!isDroneTeamRole(role)) {
+        throw new CommandRejectedError('forbidden', 'Only the drone team answers drone requests.');
+      }
+      const state = await deps.projections.getOrLoad(incidentId);
+      const current = state.droneRequests[command.payload.requestId];
+      if (!current) throw new CommandRejectedError('not_found', 'That request does not exist.');
+      const next: DroneRequest = {
+        ...current,
+        handledBy: participantId,
+        timestamps: { ...current.timestamps, updatedAt: now },
+      };
+      const { payload } = command;
+      if (payload.action === 'accept') {
+        if (current.status !== 'open')
+          throw new CommandRejectedError('invalid', 'This request was already answered.');
+        const droneId = payload.droneId ?? current.suggestedDroneId;
+        const drone = droneId ? state.drones[droneId] : undefined;
+        if (!drone?.attached)
+          throw new CommandRejectedError('invalid', 'Choose a drone attached to this incident.');
+        next.status = 'accepted';
+        next.assignedDroneId = drone.id;
+        next.timestamps.acceptedAt = now;
+      } else if (payload.action === 'decline') {
+        if (!requestIsActive(current))
+          throw new CommandRejectedError('invalid', 'This request is already closed.');
+        next.status = 'declined';
+        next.declineReason = payload.reason;
+        next.timestamps.declinedAt = now;
+      } else {
+        if (current.status !== 'accepted' && current.status !== 'in_progress') {
+          throw new CommandRejectedError('invalid', 'Accept the request before marking it done.');
+        }
+        next.status = 'done';
+        next.timestamps.completedAt = now;
+      }
+      return { eventType: 'drone_request.updated', payload: next };
     }
 
     case 'live_share.start': {
@@ -420,7 +504,9 @@ async function mapCommandToEvent(
           participantId,
           ...(command.payload.url !== undefined ? { url: command.payload.url } : {}),
           ...(command.payload.source !== undefined ? { source: command.payload.source } : {}),
-          ...(command.payload.requestId !== undefined ? { requestId: command.payload.requestId } : {}),
+          ...(command.payload.requestId !== undefined
+            ? { requestId: command.payload.requestId }
+            : {}),
         },
       };
     }
@@ -428,8 +514,16 @@ async function mapCommandToEvent(
     case 'live_share.stop': {
       const state = await deps.projections.getOrLoad(incidentId);
       const share = state.liveShares[command.payload.shareId];
-      if (share && share.participantId !== participantId && role !== 'owner' && role !== 'commander') {
-        throw new CommandRejectedError('forbidden', 'Only the sharer or command can stop this live view.');
+      if (
+        share &&
+        share.participantId !== participantId &&
+        role !== 'owner' &&
+        role !== 'commander'
+      ) {
+        throw new CommandRejectedError(
+          'forbidden',
+          'Only the sharer or command can stop this live view.',
+        );
       }
       return {
         eventType: 'live_share.stopped',
@@ -520,8 +614,7 @@ async function handlePositionSample(
   if (!payload.queued && 'participantId' in recorded.live) {
     deps.onLivePosition?.(incidentId, recorded.live, socket.id);
   }
-  const seq =
-    recorded.event?.seq ?? (await deps.projections.getOrLoad(incidentId)).lastSeq;
+  const seq = recorded.event?.seq ?? (await deps.projections.getOrLoad(incidentId)).lastSeq;
   if (typeof deps.prisma.clientCommand?.create === 'function') {
     await deps.prisma.clientCommand
       .create({

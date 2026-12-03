@@ -30,7 +30,14 @@ import {
   createAnnotation,
   setIncidentWind,
 } from '../api';
-import { MAYDAY_RADIUS_M, type IncidentEvent } from '@lir/shared';
+import {
+  MAYDAY_RADIUS_M,
+  droneRequestQueue,
+  isDroneTeamRole,
+  requestTargetLabel,
+  requestTargetPoints,
+  type IncidentEvent,
+} from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useViewerOffline } from '../hooks/useFreshness';
@@ -57,6 +64,9 @@ import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
 import { RealtimeDebugPanel } from './RealtimeDebugPanel';
 import { IncidentFeed, useMediaQuery } from '../feed/IncidentFeed';
+import { askDrone, onAskDrone, onOpenDroneView } from '../droneRequests/askDrone';
+import { DroneRequestQueue } from '../droneRequests/DroneRequestQueue';
+import { MyDroneRequests } from '../droneRequests/MyDroneRequests';
 import {
   RealtimeClient,
   realtimeStore,
@@ -207,6 +217,7 @@ function FeedPanel({
       compact={compact}
       pinned={
         <>
+          <MyDroneRequests {...(viewerParticipantId ? { viewerParticipantId } : {})} />
           {onOpenLive && (
             <LiveShareFeedCards
               incidentId={incidentId}
@@ -280,6 +291,7 @@ function MobileContent({
   viewerParticipantId,
   sessionToken,
   canSendUrgent,
+  droneTeam = false,
   onSendMessage,
   onRequestStill,
   onDroneDetailChange,
@@ -305,6 +317,7 @@ function MobileContent({
   viewerParticipantId?: string;
   sessionToken: string | null;
   canSendUrgent: boolean;
+  droneTeam?: boolean;
   onSendMessage: (body: string, urgent: boolean) => Promise<void>;
   onRequestStill: (droneId: string) => void;
   onDroneDetailChange: (open: boolean, droneId?: string | null) => void;
@@ -326,22 +339,25 @@ function MobileContent({
   }
   if (tab === 'Drones') {
     return (
-      <DronesPanel
-        drones={drones}
-        incidentId={incidentId}
-        sessionToken={sessionToken}
-        siteId={siteId}
-        viewerParticipantId={viewerParticipantId}
-        layout="phone"
-        canManageDrones={canSendUrgent}
-        onRequestStill={onRequestStill}
-        onDetailChange={onDroneDetailChange}
-        focusRequest={focusRequest}
-        incidentLocation={incidentLocation}
-        onMarkPlace={onMarkPlace}
-        onShareView={onShareView}
-        onSendToParamedics={onSendToParamedics}
-      />
+      <>
+        {droneTeam && <DroneRequestQueue getClient={getClient} />}
+        <DronesPanel
+          drones={drones}
+          incidentId={incidentId}
+          sessionToken={sessionToken}
+          siteId={siteId}
+          viewerParticipantId={viewerParticipantId}
+          layout="phone"
+          canManageDrones={canSendUrgent}
+          onRequestStill={onRequestStill}
+          onDetailChange={onDroneDetailChange}
+          focusRequest={focusRequest}
+          incidentLocation={incidentLocation}
+          onMarkPlace={onMarkPlace}
+          onShareView={onShareView}
+          onSendToParamedics={onSendToParamedics}
+        />
+      </>
     );
   }
   if (tab === 'Messages') {
@@ -981,15 +997,26 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }, []);
 
   const askDroneToLook = useCallback((point: { lat: number; lng: number }) => {
-    void realtimeClientRef.current?.sendCommand('message.send', {
-      audience: { type: 'all' },
-      priority: 'normal',
-      requiresAck: false,
-      body: 'Ask drone to look here',
-      attachments: [],
-      context: { lat: point.lat, lng: point.lng },
-    });
+    askDrone({ kind: 'look_at', target: { lat: point.lat, lng: point.lng } });
   }, []);
+
+  // Every "ask the drone team" entry point (map menu, cards, roster, feed) lands here.
+  useEffect(
+    () =>
+      onAskDrone((ask) => {
+        void realtimeClientRef.current?.sendCommand('drone_request.submit', {
+          kind: ask.kind,
+          target: ask.target,
+          note: ask.note ?? '',
+          ...(ask.urgency ? { urgency: ask.urgency } : {}),
+          ...(ask.targetLabel ? { targetLabel: ask.targetLabel } : {}),
+          ...(ask.sourceMediaId ? { sourceMediaId: ask.sourceMediaId } : {}),
+        });
+        addToast('Sent to the drone team. You will see their answer in the feed.', 'success');
+      }),
+    [addToast],
+  );
+  useEffect(() => onOpenDroneView(openDroneFromMap), [openDroneFromMap]);
 
   const shareLiveView = useCallback(
     async (input: LiveViewShare) => {
@@ -1024,6 +1051,25 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     if (open) setSheetLevel(2);
   }, []);
 
+  const realtimeRequests = useRealtimeStore((state) => state.incidentState.droneRequests);
+  const realtimeAnnotations = useRealtimeStore((state) => state.incidentState.annotations);
+  const requestTargets = useMemo(() => {
+    const state = realtimeStore.getState().incidentState;
+    return droneRequestQueue(Object.values(realtimeRequests)).flatMap((request) => {
+      const point = requestTargetPoints(state, request.target)[0];
+      return point
+        ? [
+            {
+              id: request.id,
+              lat: point.lat,
+              lng: point.lng,
+              label: `Drone request: ${requestTargetLabel(state, request)}`,
+            },
+          ]
+        : [];
+    });
+    // Positions of followed people move the marker too.
+  }, [realtimeRequests, realtimeAnnotations, realtimeParticipants]);
   if (closedIncident && !isOperator) {
     return <IncidentClosedScreen closed={closedIncident} />;
   }
@@ -1051,6 +1097,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const currentOwnerId =
     stateQuery.data?.incident.ownerParticipantId ?? incident.ownerParticipantId;
   const isCurrentOwner = selfParticipant?.id === currentOwnerId;
+  const droneTeam = isOperator || isDroneTeamRole(selfParticipant?.role);
   const canManageInvites =
     isOperator || selfParticipant?.role === 'owner' || selfParticipant?.role === 'commander';
   const inviteSessionToken = canManageInvites ? incidentSessionToken : null;
@@ -1304,22 +1351,25 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                   sessionToken={incidentSessionToken}
                 />
               ) : (
-                <DronesPanel
-                  drones={dronesQuery.data?.drones ?? []}
-                  incidentId={incidentId}
-                  sessionToken={incidentSessionToken}
-                  siteId={incident.siteId}
-                  viewerParticipantId={selfParticipant?.id}
-                  layout="desktop"
-                  canManageDrones={isCurrentOwner || isOperator}
-                  onRequestStill={requestDroneStill}
-                  focusRequest={droneFocus}
-                  incidentLocation={incident.location}
-                  onDetailChange={handleDroneDetail}
-                  onMarkPlace={markPlace}
-                  onShareView={(input) => void shareLiveView(input)}
-                  onSendToParamedics={sendDetectionToParamedics}
-                />
+                <>
+                  {droneTeam && <DroneRequestQueue getClient={getRealtimeClient} />}
+                  <DronesPanel
+                    drones={dronesQuery.data?.drones ?? []}
+                    incidentId={incidentId}
+                    sessionToken={incidentSessionToken}
+                    siteId={incident.siteId}
+                    viewerParticipantId={selfParticipant?.id}
+                    layout="desktop"
+                    canManageDrones={isCurrentOwner || isOperator}
+                    onRequestStill={requestDroneStill}
+                    focusRequest={droneFocus}
+                    incidentLocation={incident.location}
+                    onDetailChange={handleDroneDetail}
+                    onMarkPlace={markPlace}
+                    onShareView={(input) => void shareLiveView(input)}
+                    onSendToParamedics={sendDetectionToParamedics}
+                  />
+                </>
               )}
             </div>
             <div className="left-panel-bottom">
@@ -1451,16 +1501,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
                 }}
                 onAskDroneWatch={(participantId) => {
                   const target = realtimeParticipants[participantId];
-                  void realtimeClientRef.current?.sendCommand('drone_request.submit', {
+                  askDrone({
                     kind: 'follow',
                     target: { participantId },
                     note: `Watch over ${target?.displayName ?? 'this responder'}`,
                   });
-                  addToast(
-                    `Asked the drone team to watch over ${target?.displayName ?? 'them'}.`,
-                    'success',
-                  );
                 }}
+                {...(droneTeam ? { requestTargets } : {})}
                 dronePositions={Object.values(realtimeDrones).flatMap((drone) => {
                   if (!drone.attached || !drone.position) return [];
                   const linked = drone.status !== 'disconnected' && drone.status !== 'offline';
@@ -1663,6 +1710,7 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
               <div className="sheet-content">
                 <MobileContent
                   tab={activeTab}
+                  droneTeam={droneTeam}
                   handoverAnnouncement={handoverAnnouncement}
                   participants={stateQuery.data?.participants}
                   teams={stateQuery.data?.teams}

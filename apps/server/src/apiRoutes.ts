@@ -7,7 +7,9 @@ import type { PrismaClient } from '@prisma/client';
 import {
   deviceKindSchema,
   FEED_EVENT_TYPES,
+  droneRequestQueue,
   eventVisibleTo,
+  type DroneRequest,
   incidentTypeSchema,
   latLngSchema,
   phoneNumberSchema,
@@ -1626,6 +1628,34 @@ export function registerApiRoutes(
         eventVisibleTo(event, viewer),
       );
       return { events, serverTime: Date.now() };
+    },
+  });
+
+  // The drone team's queue (owner, commander, console operator). Field participants
+  // follow their own requests in the feed, not the whole queue.
+  app.get<{ Params: { id: string } }>('/api/incidents/:id/drone-requests', {
+    preHandler: [
+      requireIncidentSession('id', prisma),
+      requireRole('owner', 'commander', 'operator'),
+    ],
+    handler: async (request) => {
+      const events = await eventStore.list(request.params.id, {
+        limit: 5_000,
+        types: ['drone_request.created', 'drone_request.updated'],
+      });
+      const latest = new Map<string, DroneRequest>();
+      for (const event of events) {
+        if (event.type === 'drone_request.created' || event.type === 'drone_request.updated') {
+          latest.set(event.payload.id, event.payload);
+        }
+      }
+      return {
+        queue: droneRequestQueue([...latest.values()]),
+        requests: [...latest.values()].sort(
+          (left, right) => right.timestamps.createdAt - left.timestamps.createdAt,
+        ),
+        serverTime: Date.now(),
+      };
     },
   });
 

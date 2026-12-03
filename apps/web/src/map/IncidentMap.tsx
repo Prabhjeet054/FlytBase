@@ -19,6 +19,7 @@ import type { DroneMapPosition } from '../components/droneMapModel';
 import { directionsFromGate, gatePoint, lookingAtPlace } from '../components/liveViewModel';
 import { seenNowLabel } from '../components/droneMapModel';
 import { onMapFocus } from './mapFocus';
+import { askDrone } from '../droneRequests/askDrone';
 import { setGroundPick, useGroundPick } from '../components/liveViewSelection';
 import { useFreshness, useViewerOffline } from '../hooks/useFreshness';
 import { getNavigatorConnection } from '../realtime/quality';
@@ -69,8 +70,7 @@ const ANNOTATION_LAYERS = [
 const SITE_LAYERS = ['site-fill', 'site-line'];
 
 export type AnnotationSubmitResult =
-  | { ok: true }
-  | { ok: false; message: string; overlap?: number[][][][] };
+  { ok: true } | { ok: false; message: string; overlap?: number[][][][] };
 
 export interface IncidentMapProps {
   siteId?: string;
@@ -93,6 +93,8 @@ export interface IncidentMapProps {
   onManualPosition?: (position: LatLng) => void;
   onSharePoint?: (position: LatLng) => void;
   onAskDroneLook?: (position: LatLng) => void;
+  /** Open drone requests, drawn for the drone team. */
+  requestTargets?: Array<{ id: string; lat: number; lng: number; label: string }>;
   /** This viewer's role, for which annotation categories they may draw. */
   viewerRole?: string;
   viewerParticipantId?: string;
@@ -137,7 +139,10 @@ export default function IncidentMap(props: IncidentMapProps) {
   useFreshness('participantPosition', { exists: false });
   const pick = useGroundPick();
   const injectedRaw = useInjectedParticipants();
-  const injectedPeople = useMemo(() => (injectedRaw ? injectedRaw.map(fromInjected) : null), [injectedRaw]);
+  const injectedPeople = useMemo(
+    () => (injectedRaw ? injectedRaw.map(fromInjected) : null),
+    [injectedRaw],
+  );
   const [zoom, setZoom] = useState(16);
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>(EMPTY_PEOPLE_FILTER);
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
@@ -273,7 +278,10 @@ export default function IncidentMap(props: IncidentMapProps) {
       const drafts =
         split && draft.geometry.type === 'Polygon'
           ? splitSearchArea(draft.geometry.coordinates[0] ?? [], split.count, split.mode).map(
-              (ring) => ({ ...single, geometry: { type: 'Polygon' as const, coordinates: [ring] } }),
+              (ring) => ({
+                ...single,
+                geometry: { type: 'Polygon' as const, coordinates: [ring] },
+              }),
             )
           : [single];
       for (const item of drafts) {
@@ -299,7 +307,9 @@ export default function IncidentMap(props: IncidentMapProps) {
     (annotation) => annotation.category === 'incident_area' && annotation.status === 'active',
   );
   const areaRing =
-    incidentArea?.geometry.type === 'Polygon' ? (incidentArea.geometry.coordinates[0] ?? null) : null;
+    incidentArea?.geometry.type === 'Polygon'
+      ? (incidentArea.geometry.coordinates[0] ?? null)
+      : null;
   const wind = currentWind({ drones: incident.drones, manual: incident.incident?.wind });
   const roads = features.flatMap((feature) =>
     feature.geometry.type === 'LineString' && typeof feature.properties.label === 'string'
@@ -330,7 +340,9 @@ export default function IncidentMap(props: IncidentMapProps) {
         supersedesId: incidentArea.id,
       });
       if (result.ok) {
-        setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]));
+        setDismissedHotspots(
+          (current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]),
+        );
       }
     } finally {
       setHotspotBusy(false);
@@ -338,10 +350,10 @@ export default function IncidentMap(props: IncidentMapProps) {
   }
   const canChangeSelected = Boolean(
     selectedAnnotation &&
-      selectedAnnotation.status === 'active' &&
-      isVersionedCategory(selectedAnnotation.category) &&
-      props.viewerParticipantId &&
-      canEditAnnotation(viewerRole, props.viewerParticipantId, selectedAnnotation),
+    selectedAnnotation.status === 'active' &&
+    isVersionedCategory(selectedAnnotation.category) &&
+    props.viewerParticipantId &&
+    canEditAnnotation(viewerRole, props.viewerParticipantId, selectedAnnotation),
   );
 
   const allPeople = injectedPeople ?? props.people ?? [];
@@ -386,6 +398,7 @@ export default function IncidentMap(props: IncidentMapProps) {
       showDrones: prefs.layers.drones,
       showPins: prefs.layers.pins,
       pins,
+      requestTargets: props.requestTargets ?? [],
       pick,
       nodes: markerNodes.current,
       onSelectDrone: props.onSelectDrone,
@@ -579,7 +592,8 @@ export default function IncidentMap(props: IncidentMapProps) {
         const map = mapRef.current;
         if (composerOpen && drawTool === 'feature' && !drawn) {
           const siteHit = map?.queryAt(point.x, point.y, SITE_LAYERS)[0];
-          const label = typeof siteHit?.properties.label === 'string' ? siteHit.properties.label : null;
+          const label =
+            typeof siteHit?.properties.label === 'string' ? siteHit.properties.label : null;
           const ring = label ? siteFeatureRing(features, label) : null;
           if (label && ring) {
             rootRef.current?.removeAttribute('data-drawing');
@@ -735,14 +749,18 @@ export default function IncidentMap(props: IncidentMapProps) {
           onAccept={() => void acceptHotspot()}
           onEdit={() => {
             if (!incidentArea) return;
-            setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]));
+            setDismissedHotspots(
+              (current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]),
+            );
             setEditingBase(incidentArea);
             setComposerOpen(true);
             pickTool('polygon');
             mapRef.current?.flyTo(hotspot.lng, hotspot.lat, 17);
           }}
           onDismiss={() =>
-            setDismissedHotspots((current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]))
+            setDismissedHotspots(
+              (current) => new Set([...current, `${hotspot.droneId}:${hotspot.seq}`]),
+            )
           }
         />
       )}
@@ -816,32 +834,42 @@ export default function IncidentMap(props: IncidentMapProps) {
               label: selectedAnnotation.label,
             })
           }
-          onAskDrone={() => props.onAskDroneLook?.(annotationPoint(selectedAnnotation))}
+          onAskDrone={() =>
+            askDrone({
+              kind: 'look_at',
+              target: { annotationId: selectedAnnotation.id },
+              targetLabel: [selectedAnnotation.callsign, selectedAnnotation.label]
+                .filter(Boolean)
+                .join(' '),
+            })
+          }
           onClose={() => setSelectedAnnotationId(null)}
         >
-          {isCommand && selectedAnnotation.category === 'search_sector' && selectedAnnotation.status === 'active' && (
-            <SectorAssignForm
-              key={selectedAnnotation.id}
-              sector={selectedAnnotation}
-              teams={props.teams ?? []}
-              onSave={async ({ team, status }) => {
-                if (!props.onSubmitAnnotation) return;
-                const sector = selectedAnnotation;
-                const result = await props.onSubmitAnnotation({
-                  kind: sector.kind,
-                  category: sector.category,
-                  label: sector.label,
-                  geometry: sector.geometry,
-                  ...(sector.style ? { style: sector.style } : {}),
-                  severity: sector.severity ?? 'info',
-                  supersedesId: sector.id,
-                  ...(team ? { assignedTeam: team } : {}),
-                  sectorStatus: status,
-                });
-                if (result.ok) setSelectedAnnotationId(null);
-              }}
-            />
-          )}
+          {isCommand &&
+            selectedAnnotation.category === 'search_sector' &&
+            selectedAnnotation.status === 'active' && (
+              <SectorAssignForm
+                key={selectedAnnotation.id}
+                sector={selectedAnnotation}
+                teams={props.teams ?? []}
+                onSave={async ({ team, status }) => {
+                  if (!props.onSubmitAnnotation) return;
+                  const sector = selectedAnnotation;
+                  const result = await props.onSubmitAnnotation({
+                    kind: sector.kind,
+                    category: sector.category,
+                    label: sector.label,
+                    geometry: sector.geometry,
+                    ...(sector.style ? { style: sector.style } : {}),
+                    severity: sector.severity ?? 'info',
+                    supersedesId: sector.id,
+                    ...(team ? { assignedTeam: team } : {}),
+                    sectorStatus: status,
+                  });
+                  if (result.ok) setSelectedAnnotationId(null);
+                }}
+              />
+            )}
         </AnnotationCard>
       )}
       <PeopleFilterBar
@@ -881,7 +909,9 @@ export default function IncidentMap(props: IncidentMapProps) {
                 share.status === 'active' &&
                 share.source === 'phone',
             );
-            return live && props.onOpenLiveView ? () => props.onOpenLiveView?.(live.shareId) : undefined;
+            return live && props.onOpenLiveView
+              ? () => props.onOpenLiveView?.(live.shareId)
+              : undefined;
           })()}
           onToggleTrail={() => {
             if (prefs.layers.personTrails) {

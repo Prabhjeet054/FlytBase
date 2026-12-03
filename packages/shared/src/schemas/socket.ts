@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { annotationSubmitPayloadSchema } from './annotation.js';
-import { droneRequestKindSchema, droneRequestTargetSchema } from './drone-request.js';
+import {
+  droneRequestKindSchema,
+  droneRequestTargetSchema,
+  droneRequestUrgencySchema,
+} from './drone-request.js';
 import { incidentEventSchema, type IncidentEvent } from './incident-event.js';
 import { messageSchema } from './message.js';
 import { positionSchema } from './position.js';
@@ -180,8 +184,22 @@ export const droneRequestCommandPayloadSchema = z.object({
   id: uuidSchema.optional(),
   kind: droneRequestKindSchema,
   target: droneRequestTargetSchema,
-  note: z.string(),
+  note: z.string().max(500),
+  urgency: droneRequestUrgencySchema.optional(),
+  targetLabel: z.string().max(140).optional(),
+  sourceMediaId: uuidSchema.optional(),
 });
+
+/** The drone team's answer: accept (with a drone), decline (with a reason) or done. */
+export const droneRequestUpdateCommandPayloadSchema = z.discriminatedUnion('action', [
+  z.object({ requestId: uuidSchema, action: z.literal('accept'), droneId: uuidSchema.optional() }),
+  z.object({
+    requestId: uuidSchema,
+    action: z.literal('decline'),
+    reason: z.string().trim().min(1).max(200),
+  }),
+  z.object({ requestId: uuidSchema, action: z.literal('done') }),
+]);
 
 export const liveShareStartCommandPayloadSchema = z.object({
   shareId: uuidSchema.optional(),
@@ -241,6 +259,7 @@ export const socketCommandSchema = z.discriminatedUnion('type', [
   commandEnvelope('position.sample', positionSampleCommandPayloadSchema),
   commandEnvelope('receipt.update', receiptUpdatePayloadSchema),
   commandEnvelope('drone_request.submit', droneRequestCommandPayloadSchema),
+  commandEnvelope('drone_request.update', droneRequestUpdateCommandPayloadSchema),
   commandEnvelope('live_share.start', liveShareStartCommandPayloadSchema),
   commandEnvelope('live_share.stop', liveShareStopCommandPayloadSchema),
   commandEnvelope('live_share.request', liveShareRequestCommandPayloadSchema),

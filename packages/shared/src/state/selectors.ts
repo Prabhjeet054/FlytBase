@@ -76,7 +76,7 @@ export function footprintForDrone(drone: DroneState): LatLng[] | null {
   });
 }
 
-function footprintPolygon(corners: readonly LatLng[]): PolygonGeometry {
+export function footprintPolygon(corners: readonly LatLng[]): PolygonGeometry {
   const ring = corners.map((corner) => [corner.lng, corner.lat] as [number, number]);
   const first = ring[0];
   if (first) ring.push(first);
@@ -90,7 +90,8 @@ function cameraIsCurrent(drone: DroneState, now: number): boolean {
     capturedAt: sample?.capturedAt,
     receivedAt: sample?.receivedAt,
     now,
-    sourceConnected: drone.attached && drone.status !== 'disconnected' && drone.status !== 'offline',
+    sourceConnected:
+      drone.attached && drone.status !== 'disconnected' && drone.status !== 'offline',
     exists: Boolean(drone.camera && drone.position && drone.attached),
   });
   return freshness.state === 'live' || freshness.state === 'delayed';

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { droneRequestKindSchema, droneRequestTargetSchema } from './schemas/drone-request.js';
+import {
+  droneRequestKindSchema,
+  droneRequestStatusSchema,
+  droneRequestTargetSchema,
+} from './schemas/drone-request.js';
 import {
   latitudeSchema,
   longitudeSchema,
@@ -159,6 +163,9 @@ export const csiServerRequestNotifySchema = z.object({
   target: droneRequestTargetSchema,
   note: z.string().optional(),
   assignedDroneId: uuidSchema.optional(),
+  /** open when created; accepted when the drone team assigned a drone (the cockpit flies it). */
+  status: droneRequestStatusSchema.optional(),
+  targetLabel: z.string().optional(),
   createdAt: timestampMsSchema,
 });
 

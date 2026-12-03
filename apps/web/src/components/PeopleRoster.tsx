@@ -19,6 +19,7 @@ import { useUiStore } from '../stores/ui';
 import { useRealtimeStore } from '../realtime';
 import { FreshnessBadge } from './FreshnessBadge';
 import { Icon, type IconName } from './Icon';
+import { askDrone } from '../droneRequests/askDrone';
 
 type RosterFilter = 'all' | 'onscene' | 'remote' | 'left';
 
@@ -397,7 +398,20 @@ export function PeopleRoster({
           <h3>{organization}</h3>
           {groups.map(({ team, members }) => (
             <div className="roster-team-group" key={`${organization}-${team}`}>
-              <h4>{team}</h4>
+              <div className="roster-team-heading">
+                <h4>{team}</h4>
+                {team !== 'Unassigned' && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() =>
+                      askDrone({ kind: 'follow', target: { team }, note: `Stay on ${team}` })
+                    }
+                  >
+                    <Icon name="drone" size={13} /> Watch over {team}
+                  </button>
+                )}
+              </div>
               {members.map((participant, index) => (
                 <RosterParticipantRow
                   key={participant.id}

@@ -1,5 +1,6 @@
 import type { IncidentEvent } from '../schemas/incident-event.js';
-import type { Annotation } from '../schemas/annotation.js';
+import { annotationCentre } from '../annotations/centre.js';
+import { droneRequestStatusText, requestTargetLabel } from '../droneRequests/requests.js';
 import { callsignRefs, eventVisibleTo } from '../messaging/audience.js';
 import type { IncidentState } from '../state/types.js';
 
@@ -74,18 +75,9 @@ export interface FeedItem {
   search: string;
 }
 
-const HAZARD_CATEGORIES = new Set(['hazard', 'no_go']);
+export { annotationCentre };
 
-/** A representative point: a point itself, or the average of a shape's corners. */
-export function annotationCentre(annotation: Pick<Annotation, 'geometry'>): { lat: number; lng: number } {
-  const geometry = annotation.geometry;
-  if (geometry.type === 'Point') return { lng: geometry.coordinates[0], lat: geometry.coordinates[1] };
-  const ring = geometry.type === 'Polygon' ? geometry.coordinates[0]!.slice(0, -1) : geometry.coordinates;
-  return {
-    lng: ring.reduce((sum, point) => sum + point[0], 0) / ring.length,
-    lat: ring.reduce((sum, point) => sum + point[1], 0) / ring.length,
-  };
-}
+const HAZARD_CATEGORIES = new Set(['hazard', 'no_go']);
 
 function humanize(value: string): string {
   const text = value.replace(/[._]+/g, ' ').trim();
@@ -108,9 +100,13 @@ function who(state: IncidentState, id: string | undefined): { name: string; org?
 function item(
   state: IncidentState,
   event: IncidentEvent,
-  fields: Omit<FeedItem, 'seq' | 'at' | 'actorName' | 'actorOrg' | 'search' | 'id'> & { id?: string; actorId?: string },
+  fields: Omit<FeedItem, 'seq' | 'at' | 'actorName' | 'actorOrg' | 'search' | 'id'> & {
+    id?: string;
+    actorId?: string;
+  },
 ): FeedItem {
-  const actorId = fields.actorId ?? (event.actor.kind === 'participant' ? event.actor.id : undefined);
+  const actorId =
+    fields.actorId ?? (event.actor.kind === 'participant' ? event.actor.id : undefined);
   const actor = who(state, actorId ?? event.actor.id);
   const annotation = fields.annotationId ? state.annotations[fields.annotationId] : undefined;
   const result: FeedItem = {
@@ -143,7 +139,11 @@ function item(
  * that are not shown (receipts, telemetry, positions, presence blips, drone
  * keyframes). Used by both the live feed and review so they are identical.
  */
-export function feedItemFor(event: IncidentEvent, state: IncidentState, viewerId?: string): FeedItem | null {
+export function feedItemFor(
+  event: IncidentEvent,
+  state: IncidentState,
+  viewerId?: string,
+): FeedItem | null {
   if (!eventVisibleTo(event, viewerId)) return null;
   switch (event.type) {
     case 'message.sent': {
@@ -152,23 +152,35 @@ export function feedItemFor(event: IncidentEvent, state: IncidentState, viewerId
       const voice = message.attachments.find((media) => media.kind === 'voice');
       const photo = message.attachments.find((media) => media.kind !== 'voice');
       const referenced = callsignRefs(message.body)
-        .map((callsign) => Object.values(state.annotations).find((annotation) => annotation.callsign === callsign))
+        .map((callsign) =>
+          Object.values(state.annotations).find((annotation) => annotation.callsign === callsign),
+        )
         .find(Boolean);
       // A shared snapshot posts a message carrying the media: one feed item for both.
       return item(state, event, {
         id: !voice && photo ? `media:${photo.id}` : `message:${message.id}`,
         actorId: message.from,
-        kind: order ? 'order' : voice ? 'voice' : photo ? (photo.kind === 'photo' ? 'photo' : 'snapshot') : 'message',
+        kind: order
+          ? 'order'
+          : voice
+            ? 'voice'
+            : photo
+              ? photo.kind === 'photo'
+                ? 'photo'
+                : 'snapshot'
+              : 'message',
         categories: order ? ['orders'] : voice || photo ? ['media'] : [],
         important: order || message.priority === 'urgent',
-        title: clip(message.tag === 'mayday' ? message.body : voice?.transcript ?? message.body),
-        ...(message.audience.type !== 'all' ? { detail: `To ${message.audienceLabel ?? 'a group'}` } : {}),
+        title: clip(message.tag === 'mayday' ? message.body : (voice?.transcript ?? message.body)),
+        ...(message.audience.type !== 'all'
+          ? { detail: `To ${message.audienceLabel ?? 'a group'}` }
+          : {}),
         ...(message.context?.lat !== undefined && message.context.lng !== undefined
           ? { lat: message.context.lat, lng: message.context.lng }
           : {}),
         ...(message.context?.droneId ? { droneId: message.context.droneId } : {}),
         ...(referenced ? { annotationId: referenced.id } : {}),
-        ...(voice ?? photo ? { mediaId: (voice ?? photo)!.id } : {}),
+        ...((voice ?? photo) ? { mediaId: (voice ?? photo)!.id } : {}),
       });
     }
     case 'media.shared': {
@@ -185,10 +197,14 @@ export function feedItemFor(event: IncidentEvent, state: IncidentState, viewerId
         title: clip(
           caption ??
             media.caption ??
-            (media.kind === 'photo' ? `Photo${media.nearestFeature ? ` near ${media.nearestFeature}` : ''}` : 'Drone view'),
+            (media.kind === 'photo'
+              ? `Photo${media.nearestFeature ? ` near ${media.nearestFeature}` : ''}`
+              : 'Drone view'),
         ),
         ...(media.tags?.length ? { detail: media.tags.join(', ') } : {}),
-        ...(media.lat !== undefined && media.lng !== undefined ? { lat: media.lat, lng: media.lng } : {}),
+        ...(media.lat !== undefined && media.lng !== undefined
+          ? { lat: media.lat, lng: media.lng }
+          : {}),
         ...(fromDrone ? { droneId: sharedBy } : {}),
         mediaId: media.id,
       });
@@ -222,12 +238,20 @@ export function feedItemFor(event: IncidentEvent, state: IncidentState, viewerId
     case 'annotation.created':
     case 'annotation.updated':
     case 'annotation.removed': {
-      const id = event.type === 'annotation.removed' ? event.payload.annotationId : event.payload.id;
+      const id =
+        event.type === 'annotation.removed' ? event.payload.annotationId : event.payload.id;
       const annotation =
-        event.type === 'annotation.removed' ? state.annotations[id] : { ...state.annotations[id], ...event.payload };
+        event.type === 'annotation.removed'
+          ? state.annotations[id]
+          : { ...state.annotations[id], ...event.payload };
       if (!annotation?.geometry) return null;
       const hazard = HAZARD_CATEGORIES.has(annotation.category);
-      const verb = event.type === 'annotation.created' ? 'added' : event.type === 'annotation.removed' ? 'removed' : 'changed';
+      const verb =
+        event.type === 'annotation.created'
+          ? 'added'
+          : event.type === 'annotation.removed'
+            ? 'removed'
+            : 'changed';
       const centre = annotationCentre(annotation);
       const name = [annotation.callsign, annotation.label].filter(Boolean).join(' ');
       return item(state, event, {
@@ -329,36 +353,54 @@ export function feedItemFor(event: IncidentEvent, state: IncidentState, viewerId
       const requester = who(state, request.requestedBy).name;
       return item(state, event, {
         id: `request:${request.id}`,
-        actorId: event.type === 'drone_request.created' ? request.requestedBy : (request.handledBy ?? request.requestedBy),
+        actorId:
+          event.type === 'drone_request.created'
+            ? request.requestedBy
+            : (request.handledBy ?? request.requestedBy),
         kind: 'request',
         categories: ['drone'],
-        important: false,
         title:
           event.type === 'drone_request.created'
-            ? `${requester} asked the drone team: ${humanize(request.kind)}${request.note ? ` — ${clip(request.note, 80)}` : ''}`
-            : `Drone request from ${requester}: ${humanize(request.status)}`,
+            ? `${requester} asked the drone team: ${humanize(request.kind)} — ${requestTargetLabel(state, request)}${request.note ? ` (${clip(request.note, 80)})` : ''}`
+            : `Drone request from ${requester}: ${droneRequestStatusText(state, request)}`,
+        important: request.urgency === 'urgent' || request.coverage === 'lost',
         ...(point ? { lat: point.lat, lng: point.lng } : {}),
         ...('annotationId' in target ? { annotationId: target.annotationId } : {}),
         ...(request.assignedDroneId ? { droneId: request.assignedDroneId } : {}),
       });
     }
     case 'incident.created':
-      return item(state, event, { kind: 'incident', categories: [], important: true, title: 'Incident started' });
+      return item(state, event, {
+        kind: 'incident',
+        categories: [],
+        important: true,
+        title: 'Incident started',
+      });
     case 'incident.ended':
-      return item(state, event, { kind: 'incident', categories: [], important: true, title: 'Incident ended' });
+      return item(state, event, {
+        kind: 'incident',
+        categories: [],
+        important: true,
+        title: 'Incident ended',
+      });
     default:
       return null;
   }
 }
 
 /** Items newest first; a later event about the same subject replaces the earlier item. */
-export function buildFeed(events: readonly IncidentEvent[], state: IncidentState, viewerId?: string): FeedItem[] {
+export function buildFeed(
+  events: readonly IncidentEvent[],
+  state: IncidentState,
+  viewerId?: string,
+): FeedItem[] {
   const byId = new Map<string, FeedItem>();
   for (const event of events) {
     const next = feedItemFor(event, state, viewerId);
     if (!next) continue;
     const previous = byId.get(next.id);
-    if (!previous || previous.seq < next.seq) byId.set(next.id, previous ? { ...next, at: previous.at } : next);
+    if (!previous || previous.seq < next.seq)
+      byId.set(next.id, previous ? { ...next, at: previous.at } : next);
   }
   return [...byId.values()].sort((left, right) => right.seq - left.seq);
 }

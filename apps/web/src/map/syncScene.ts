@@ -40,6 +40,7 @@ export function syncScene(input: {
   showDrones: boolean;
   showPins: boolean;
   pins: Array<{ id: string; droneId: string; lat: number; lng: number; label: string }>;
+  requestTargets?: Array<{ id: string; lat: number; lng: number; label: string }>;
   pick: { lat: number; lng: number; label: string } | null;
   nodes: Map<string, HTMLElement>;
   onSelectDrone?: (droneId: string) => void;
@@ -127,6 +128,18 @@ export function syncScene(input: {
       input.map.placeMarker(id, pin.lng, pin.lat, node);
       keep.add(id);
     }
+  }
+  for (const target of input.requestTargets ?? []) {
+    const id = `request:${target.id}`;
+    const node = input.nodes.get(id) ?? document.createElement('span');
+    node.className = 'map-request-target';
+    node.dataset.requestTarget = target.id;
+    node.setAttribute('role', 'img');
+    node.setAttribute('aria-label', target.label);
+    node.title = target.label;
+    input.nodes.set(id, node);
+    input.map.placeMarker(id, target.lng, target.lat, node);
+    keep.add(id);
   }
   if (input.pick) {
     const node = input.nodes.get('pulse') ?? document.createElement('span');
