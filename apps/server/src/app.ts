@@ -19,6 +19,7 @@ import { droneStreamRoom } from './realtime/rooms.js';
 import { PrioritySendScheduler } from './realtime/scheduler.js';
 import { FrameArchive } from './csi/frameArchive.js';
 import { UrgentEscalator } from './messaging/urgentEscalator.js';
+import { registerVoiceRoutes } from './media/voiceNotes.js';
 import { PhoneLiveShares } from './liveShare/phoneLive.js';
 
 export type AppOptions = {
@@ -121,6 +122,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   );
   registerAnnotationRoutes(app, prisma, eventStore, projections);
   registerPhotoRoutes(app, prisma, eventStore, projections, config.UPLOAD_DIR);
+  registerVoiceRoutes(app, prisma, config.UPLOAD_DIR);
   const phoneLive = new PhoneLiveShares({
     eventStore,
     projections,
@@ -188,10 +190,23 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     }
 
     void socket.join(`incident:${incidentId}`);
-    scheduler.registerSocket(socket);
+    // Urgent orders still to acknowledge reach a (re)connecting device first:
+    // the socket joins the event fan-out, and hello is answered, only after.
+    const urgentFirst = projections
+      .getOrLoad(incidentId)
+      .then((state) => {
+        const urgent = pendingUrgentFor(state, participantId);
+        if (urgent.length > 0) socket.emit('urgent.pending', { messages: urgent });
+      })
+      .catch((error: unknown) => app.log.error({ err: error, incidentId }, 'urgent push failed'))
+      .finally(() => {
+        if (socket.connected) scheduler.registerSocket(socket);
+      });
 
     socket.on('hello', (payload: unknown) => {
-      void projections.handleHello(socket, payload).catch((error: unknown) => {
+      void urgentFirst
+        .then(() => projections.handleHello(socket, payload))
+        .catch((error: unknown) => {
         app.log.error({ err: error, incidentId }, 'socket hello failed');
       });
     });
@@ -234,11 +249,6 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
         socket.disconnect(true);
         return;
       }
-      // Urgent orders still to acknowledge reach a (re)connecting device first,
-      // ahead of the presence event, the hello reply and any backlog.
-      const current = await projections.getOrLoad(incidentId);
-      const urgent = pendingUrgentFor(current, participantId);
-      if (urgent.length > 0) socket.emit('urgent.pending', { messages: urgent });
       const now = Date.now();
       const updated = await prisma.participant.updateMany({
         where: { id: participantId, incidentId, leftAt: null },

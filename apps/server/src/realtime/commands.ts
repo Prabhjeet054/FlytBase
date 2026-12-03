@@ -8,6 +8,7 @@ import {
   URGENT_MAX_CHARS,
   audienceLabel,
   isUrgentOrder,
+  messageIsFor,
   parseGroupId,
   parseMentions,
   resolveRecipients,
@@ -220,9 +221,26 @@ async function mapCommandToEvent(
           throw new CommandRejectedError('not_found', 'That group does not exist.');
         }
       }
+      const tag = command.payload.tag;
+      const isMayday = tag === 'mayday';
+      if (isMayday) {
+        // Nearby people need a location; without one it still reaches command.
+        const located = command.payload.context?.lat !== undefined && command.payload.context.lng !== undefined;
+        if (!(audience.type === 'radius' && located) && audience.type !== 'command') {
+          throw new CommandRejectedError('invalid', 'A MAYDAY goes to command and, with a location, people nearby.');
+        }
+      }
+      if (tag === 'quick_reply') {
+        const original = command.payload.replyTo ? state.messages[command.payload.replyTo] : undefined;
+        if (!original || !messageIsFor(state, original, participantId)) {
+          throw new CommandRejectedError('not_found', 'That message does not exist.');
+        }
+      }
       if (command.payload.priority === 'urgent') {
         const role = state.participants[participantId]?.role;
-        if (role !== 'owner' && role !== 'commander') {
+        // Orders that must be acknowledged come from command; anyone may raise a
+        // MAYDAY or an urgent-lite call for help (no takeover, no ack).
+        if (command.payload.requiresAck && !isMayday && role !== 'owner' && role !== 'commander') {
           throw new CommandRejectedError('forbidden', 'Only command can send urgent orders.');
         }
         if (command.payload.body.length > URGENT_MAX_CHARS) {
@@ -231,13 +249,18 @@ async function mapCommandToEvent(
       }
       // Membership is fixed now and recorded, so review knows exactly who it
       // reached; an urgent order to everyone records who it must reach too.
-      const recipients =
+      let recipients =
         audience.type === 'all' && command.payload.priority === 'urgent'
           ? Object.values(state.participants)
               .filter((participant) => participant.id !== participantId && participant.leftAt === undefined)
               .map((participant) => participant.id)
               .sort()
           : resolveRecipients(state, audience, participantId);
+      if (isMayday) {
+        // Command always hears a MAYDAY, wherever they are.
+        const commandIds = resolveRecipients(state, { type: 'command' }, participantId) ?? [];
+        recipients = [...new Set([...(recipients ?? []), ...commandIds])].sort();
+      }
       const mentions = parseMentions(command.payload.body, state.participants).filter(
         (id) => id !== participantId && (!recipients || recipients.includes(id)),
       );

@@ -1,4 +1,5 @@
 import {
+  QUICK_REPLIES,
   URGENT_MAX_CHARS,
   URGENT_TEMPLATES,
   callsignRefs,
@@ -8,6 +9,7 @@ import {
   type MediaRef,
   type Message,
   type MessageContext,
+  type MessageTag,
 } from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -24,6 +26,8 @@ import {
   conversationsFor,
   isUnread,
 } from './conversations';
+import { truncateForField } from './voice';
+import { VoiceNotePlayer, VoiceRecordButton } from './VoiceNotes';
 
 export interface MessageSendInput {
   audience: Audience;
@@ -31,6 +35,14 @@ export interface MessageSendInput {
   urgent: boolean;
   context?: MessageContext;
   attachments: MediaRef[];
+  tag?: MessageTag;
+  replyTo?: string;
+}
+
+const AUTOPLAY_KEY = 'autoplay-voice-orders';
+
+function readAutoplay(): boolean {
+  return window.localStorage.getItem(AUTOPLAY_KEY) === 'on';
 }
 
 const READ_AFTER_MS = 1_000;
@@ -69,7 +81,12 @@ function useReadWhenVisible(enabled: boolean, onRead: () => void) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting && !document.hidden) {
+        // Read = most of it, or at least a few lines of it, on screen.
+        const visible =
+          entry?.isIntersecting &&
+          (entry.intersectionRatio >= 0.5 || entry.intersectionRect.height >= 60) &&
+          !document.hidden;
+        if (visible) {
           timer ??= setTimeout(() => {
             done.current = true;
             readRef.current();
@@ -80,7 +97,7 @@ function useReadWhenVisible(enabled: boolean, onRead: () => void) {
           timer = null;
         }
       },
-      { threshold: 0.6 },
+      { threshold: [0, 0.25, 0.5, 0.75, 1] },
     );
     observer.observe(element);
     return () => {
@@ -99,6 +116,9 @@ function MessageRow({
   sessionToken,
   onRead,
   onAck,
+  onQuickReply,
+  compact = false,
+  autoPlayVoice = false,
 }: {
   message: Message;
   state: IncidentState;
@@ -107,13 +127,21 @@ function MessageRow({
   sessionToken: string | null;
   onRead: (messageId: string) => void;
   onAck: (messageId: string) => void;
+  onQuickReply: (message: Message, reply: string) => void;
+  compact?: boolean;
+  autoPlayVoice?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const sender = state.participants[message.from];
   const senderName = sender?.displayName ?? 'Responder';
   const unread = isUnread(state, message, viewerId);
   const ref = useReadWhenVisible(unread, () => onRead(message.id));
   const receipts = Object.values(state.receipts[message.id] ?? {});
   const mine = message.from === viewerId;
+  const replies = Object.values(state.messages)
+    .filter((item) => item.replyTo === message.id && item.tag === 'quick_reply')
+    .sort((left, right) => left.createdAt - right.createdAt);
+  const myReplies = replies.filter((item) => item.from === viewerId).map((item) => item.body);
   const audienceSize = message.recipients?.length;
   const acked = viewerId ? state.receipts[message.id]?.[viewerId]?.ackedAt : undefined;
   const refs = callsignRefs(message.body)
@@ -149,7 +177,27 @@ function MessageRow({
         {message.audience.type !== 'all' && (
           <small className="message-audience">To {message.audienceLabel ?? 'a group'}</small>
         )}
-        <p>{message.body}</p>
+        {compact && !expanded && truncateForField(message.body).truncated ? (
+          <p className="message-text-big">
+            {truncateForField(message.body).text}{' '}
+            <button type="button" className="text-button" onClick={() => setExpanded(true)}>
+              more
+            </button>
+          </p>
+        ) : (
+          <p className={compact ? 'message-text-big' : undefined}>{message.body}</p>
+        )}
+        {message.attachments
+          .filter((media) => media.kind === 'voice')
+          .map((media) => (
+            <VoiceNotePlayer
+              key={media.id}
+              media={media}
+              incidentId={incidentId}
+              sessionToken={sessionToken}
+              autoPlay={autoPlayVoice}
+            />
+          ))}
         <div className="message-chips">
           {refs.map((annotation) => (
             <button
@@ -185,7 +233,7 @@ function MessageRow({
               Location pin
             </button>
           )}
-          {message.attachments.map((media) => (
+          {message.attachments.filter((media) => media.kind !== 'voice').map((media) => (
             <button
               key={media.id}
               type="button"
@@ -198,6 +246,31 @@ function MessageRow({
             </button>
           ))}
         </div>
+        {replies.length > 0 && (
+          <ul className="quick-reply-list" data-quick-replies>
+            {replies.map((reply) => (
+              <li key={reply.id} data-reply-from={state.participants[reply.from]?.displayName ?? 'Someone'}>
+                <strong>{state.participants[reply.from]?.displayName ?? 'Someone'}</strong>: {reply.body}{' '}
+                <time>{time(reply.createdAt)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!mine && message.tag !== 'quick_reply' && message.tag !== 'status' && (
+          <div className="quick-replies" role="group" aria-label="Quick replies">
+            {QUICK_REPLIES.map((reply) => (
+              <button
+                key={reply}
+                type="button"
+                className="quick-reply"
+                aria-pressed={myReplies.includes(reply)}
+                onClick={() => onQuickReply(message, reply)}
+              >
+                {reply}
+              </button>
+            ))}
+          </div>
+        )}
         {mine && audienceSize !== undefined && (
           <small className="message-receipts" data-receipts>
             Delivered {receipts.filter((receipt) => receipt.deliveredAt !== undefined).length}/{audienceSize} · Read{' '}
@@ -399,6 +472,7 @@ export function MessagingPanel({
   onRead,
   onAck,
   onCreateGroup,
+  compact = false,
 }: {
   incidentId: string;
   siteId?: string;
@@ -410,8 +484,12 @@ export function MessagingPanel({
   onRead: (messageId: string) => void;
   onAck: (messageId: string) => void;
   onCreateGroup: (name: string, memberIds: string[]) => Promise<string | null>;
+  /** Field phones: the latest three items, big type, long messages cut at 140 characters. */
+  compact?: boolean;
 }) {
   const state = useRealtimeStore((store) => store.incidentState);
+  const [autoplay, setAutoplay] = useState(readAutoplay);
+  const [mountedAt] = useState(() => Date.now());
   const commandStatuses = useRealtimeStore((store) => store.commandStatuses);
   const [conversation, setConversation] = useState('all');
   const [pickedAudience, setPickedAudience] = useState<Audience | null>(null);
@@ -495,6 +573,19 @@ export function MessagingPanel({
           New
         </button>
       </div>
+      {compact && (
+        <label className="autoplay-toggle">
+          <input
+            type="checkbox"
+            checked={autoplay}
+            onChange={(event) => {
+              window.localStorage.setItem(AUTOPLAY_KEY, event.target.checked ? 'on' : 'off');
+              setAutoplay(event.target.checked);
+            }}
+          />
+          Auto-play voice orders
+        </label>
+      )}
       <div className="conversation-tabs" role="tablist" aria-label="Conversations">
         {conversations.map((item) => (
           <button
@@ -541,18 +632,36 @@ export function MessagingPanel({
         />
       )}
       <div className="message-list">
-        {messages.map((message) => (
-          <MessageRow
-            key={message.id}
-            message={message}
-            state={state}
-            {...(viewerParticipantId ? { viewerId: viewerParticipantId } : {})}
-            incidentId={incidentId}
-            sessionToken={sessionToken}
-            onRead={onRead}
-            onAck={onAck}
-          />
-        ))}
+        {(compact ? messages.slice(-3) : messages).map((message) => {
+          const senderRole = state.participants[message.from]?.role;
+          const isOrder = senderRole === 'owner' || senderRole === 'commander' || message.priority === 'urgent';
+          return (
+            <MessageRow
+              key={message.id}
+              message={message}
+              state={state}
+              {...(viewerParticipantId ? { viewerId: viewerParticipantId } : {})}
+              incidentId={incidentId}
+              sessionToken={sessionToken}
+              onRead={onRead}
+              onAck={onAck}
+              onQuickReply={(original, reply) =>
+                void onSend({
+                  audience: { type: 'direct', participantIds: [original.from] },
+                  body: reply,
+                  urgent: false,
+                  attachments: [],
+                  tag: 'quick_reply',
+                  replyTo: original.id,
+                })
+              }
+              compact={compact}
+              autoPlayVoice={
+                autoplay && isOrder && message.from !== viewerParticipantId && message.createdAt >= mountedAt - 5_000
+              }
+            />
+          );
+        })}
         {pending.map((command) => (
           <article className="message-row" key={command.clientId}>
             <span className="avatar avatar-small avatar-violet">ME</span>
@@ -670,6 +779,19 @@ export function MessagingPanel({
             Urgent
           </button>
         )}
+        <VoiceRecordButton
+          incidentId={incidentId}
+          sessionToken={sessionToken}
+          onRecorded={(media) =>
+            onSend({
+              audience,
+              body: media.transcript ? `Voice note: ${media.transcript}`.slice(0, 500) : 'Voice note',
+              urgent: false,
+              attachments: [media],
+              tag: 'voice',
+            })
+          }
+        />
         <button type="submit" className="send-button" aria-label="Send message">
           <Icon name="send" size={17} />
         </button>

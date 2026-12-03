@@ -662,7 +662,7 @@ export default function IncidentMap(props: IncidentMapProps) {
         <button
           type="button"
           className="map-draw-button button button-primary"
-          aria-label="Add to the map"
+          aria-label="Draw: add to the map"
           onClick={() => {
             setSelectedAnnotationId(null);
             setSelectedPersonId(null);

@@ -21,7 +21,7 @@ import {
   createAnnotation,
   setIncidentWind,
 } from '../api';
-import type { IncidentEvent } from '@lir/shared';
+import { MAYDAY_RADIUS_M, type IncidentEvent } from '@lir/shared';
 import { clearIncidentClientData, readClosedIncident, storeClosedIncident } from '../incidentCache';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useViewerOffline } from '../hooks/useFreshness';
@@ -47,7 +47,7 @@ import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
 import { RealtimeDebugPanel } from './RealtimeDebugPanel';
-import { RealtimeClient, serverNow, useRealtimeStore, type ConnectionState } from '../realtime';
+import { RealtimeClient, realtimeStore, serverNow, useRealtimeStore, type ConnectionState } from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 import { LocationSharingCard } from '../position/LocationSharingCard';
@@ -58,6 +58,7 @@ import { MessagingPanel, type MessageSendInput } from '../messaging/MessagingPan
 import { MessagingContext, useMessagingActions, type MessagingActions } from '../messaging/MessagingContext';
 import { useMessageDelivery } from '../messaging/useMessageDelivery';
 import { UrgentTakeover } from '../messaging/UrgentTakeover';
+import { FieldStatusBar, type FieldStatus } from '../messaging/FieldStatusBar';
 import { UrgentDeliveryPanel } from '../messaging/UrgentDeliveryPanel';
 
 const IncidentMap = lazy(() => import('../map/IncidentMap'));
@@ -309,13 +310,18 @@ function MessagesPanel({
   canSendUrgent = false,
   viewerParticipantId,
   prefill,
+  phone = false,
 }: {
   canSendUrgent?: boolean;
   onSendMessage?: (body: string, urgent: boolean) => Promise<void>;
   viewerParticipantId?: string;
   prefill?: { text: string; token: number } | null;
+  phone?: boolean;
 }) {
   const actions = useMessagingActions();
+  const role = useRealtimeStore((state) =>
+    viewerParticipantId ? state.incidentState.participants[viewerParticipantId]?.role : undefined,
+  );
   if (!actions) return null;
   return (
     <MessagingPanel
@@ -329,6 +335,7 @@ function MessagesPanel({
       onRead={actions.read}
       onAck={actions.ack}
       onCreateGroup={actions.createGroup}
+      compact={phone && role === 'field'}
     />
   );
 }
@@ -414,6 +421,7 @@ function MobileContent({
         onSendMessage={onSendMessage}
         viewerParticipantId={viewerParticipantId}
         prefill={messagePrefill}
+        phone
       />
     );
   }
@@ -905,6 +913,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       body: input.body,
       attachments: input.attachments,
       ...(input.context ? { context: input.context } : {}),
+      ...(input.tag ? { tag: input.tag } : {}),
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     });
   }, []);
   const markMessageRead = useCallback((messageId: string) => {
@@ -943,6 +953,51 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
       deliveredAt: Math.round(serverNow()),
     });
   });
+
+  const selfForStatus = stateQuery.data?.participants.find((participant) => participant.isSelf);
+  const sendFieldStatus = useCallback(
+    (status: FieldStatus) => {
+      const me = selfForStatus ? realtimeStore.getState().incidentState.participants[selfForStatus.id] : undefined;
+      const help = status === 'Need help';
+      void realtimeClientRef.current?.sendCommand('message.send', {
+        audience: { type: 'command' },
+        priority: help ? 'urgent' : 'normal',
+        requiresAck: false,
+        body: help ? `Need help — ${selfForStatus?.displayName ?? 'responder'}` : status,
+        attachments: [],
+        tag: 'status',
+        ...(me?.position ? { context: { lat: me.position.lat, lng: me.position.lng } } : {}),
+      });
+    },
+    [selfForStatus],
+  );
+  const sendMayday = useCallback(async () => {
+    const name = selfForStatus?.displayName ?? 'responder';
+    let position = selfForStatus
+      ? realtimeStore.getState().incidentState.participants[selfForStatus.id]?.position
+      : undefined;
+    if (!position && navigator.geolocation) {
+      position = await new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (fix) => resolve({ lat: fix.coords.latitude, lng: fix.coords.longitude } as never),
+          () => resolve(undefined),
+          { enableHighAccuracy: true, timeout: 4_000, maximumAge: 10_000 },
+        );
+      });
+    }
+    positionSharing.emergency();
+    void realtimeClientRef.current?.sendCommand('message.send', {
+      audience: position
+        ? { type: 'radius', lat: position.lat, lng: position.lng, radiusM: MAYDAY_RADIUS_M, label: `within ${MAYDAY_RADIUS_M} m of ${name}` }
+        : { type: 'command' },
+      priority: 'urgent',
+      requiresAck: true,
+      body: `MAYDAY — ${name} needs help`,
+      attachments: [],
+      tag: 'mayday',
+      ...(position ? { context: { lat: position.lat, lng: position.lng } } : {}),
+    });
+  }, [positionSharing, selfForStatus]);
 
   const requestDroneStill = useCallback((droneId: string) => {
     realtimeClientRef.current?.requestVideoStill(droneId);
@@ -1596,6 +1651,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
             >
               <span />
             </button>
+            {selfParticipant?.role === 'field' && (
+              <FieldStatusBar onStatus={sendFieldStatus} onMayday={() => void sendMayday()} />
+            )}
             <div className="sheet-heading">
               <div className="sheet-tabs" role="tablist" aria-label="Incident panels">
                 {tabs.map((tab) => (

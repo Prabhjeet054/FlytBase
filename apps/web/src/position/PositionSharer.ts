@@ -18,6 +18,8 @@ export interface SharingStatus {
   permission: 'unknown' | 'granted' | 'denied' | 'unavailable';
   manualAt: number | null;
   sentCount: number;
+  /** After a MAYDAY: GPS at the fastest rate, whatever the network or movement. */
+  emergency?: boolean;
 }
 
 export interface PositionSamplePayload {
@@ -124,12 +126,19 @@ export class PositionSharer {
     this.attachListeners();
   }
 
+  /** MAYDAY: share GPS at the fastest rate until stopped, and send a fix now. */
+  startEmergency(): void {
+    if (this.status.mode !== 'gps') this.startGps();
+    this.update({ emergency: true, intervalMs: POSITION_SHARING.movingIntervalMs });
+    this.refreshNow();
+  }
+
   /** Stop sharing. Nothing else is sent until GPS or a manual position is chosen again. */
   stop(): void {
     this.stopWatch();
     this.latestFix = null;
     this.lastSent = null;
-    this.update({ mode: 'off' });
+    this.update({ mode: 'off', emergency: false });
   }
 
   /** "I am here": a hand-placed position. GPS stops so it does not overwrite the choice. */
@@ -214,6 +223,12 @@ export class PositionSharer {
     const fix = this.latestFix;
     if (!fix) return;
     const now = Math.round(this.deps.serverNow());
+    if (this.status.emergency) {
+      if (!this.lastSent || now - this.lastSent.sentAt >= POSITION_SHARING.movingIntervalMs) {
+        void this.sendFix(this.watchHealthy ? { ...fix, capturedAt: now } : fix, 'moving');
+      }
+      return;
+    }
     const decision = decidePositionSend({
       last: this.lastSent,
       fix,

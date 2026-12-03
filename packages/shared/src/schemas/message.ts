@@ -4,6 +4,12 @@ import { latitudeSchema, longitudeSchema, timestampMsSchema, uuidSchema } from '
 
 export const messagePrioritySchema = z.enum(['normal', 'urgent']);
 
+export const QUICK_REPLIES = ['Copy', 'On it', "Can't", 'Need help', 'Repeat?'] as const;
+export const FIELD_STATUSES = ['Need help', "I'm OK", 'Pulling back'] as const;
+export const MAYDAY_RADIUS_M = 200;
+export const messageTagSchema = z.enum(['quick_reply', 'status', 'mayday', 'voice']);
+export type MessageTag = z.infer<typeof messageTagSchema>;
+
 export const audienceSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('all') }),
   z.object({
@@ -18,6 +24,8 @@ export const audienceSchema = z.discriminatedUnion('type', [
     type: z.literal('area'),
     annotationId: uuidSchema,
   }),
+  /** Owner and commanders. */
+  z.object({ type: z.literal('command') }),
   /** Everyone within a distance of a point ("within 100 m of Tank 3"). */
   z.object({
     type: z.literal('radius'),
@@ -58,6 +66,10 @@ export const messageSchema = z.object({
   audienceLabel: z.string().max(120).optional(),
   /** Participants named with @name, who are notified. */
   mentions: z.array(uuidSchema).max(50).optional(),
+  /** What kind of one-tap message this is, when it is one. */
+  tag: messageTagSchema.optional(),
+  /** The message a quick reply answers. */
+  replyTo: uuidSchema.optional(),
 });
 
 export type MessagePriority = z.infer<typeof messagePrioritySchema>;

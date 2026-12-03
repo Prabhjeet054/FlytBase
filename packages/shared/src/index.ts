@@ -361,8 +361,12 @@ export {
   messageContextSchema,
   messagePrioritySchema,
   messageSchema,
+  FIELD_STATUSES,
+  MAYDAY_RADIUS_M,
+  QUICK_REPLIES,
+  messageTagSchema,
 } from './schemas/message.js';
-export type { Audience, Message, MessageContext, MessagePriority } from './schemas/message.js';
+export type { Audience, Message, MessageContext, MessagePriority, MessageTag } from './schemas/message.js';
 export { participantRoleSchema, participantSchema, phoneNumberSchema } from './schemas/participant.js';
 export type { Participant, ParticipantRole } from './schemas/participant.js';
 export { positionSchema } from './schemas/position.js';

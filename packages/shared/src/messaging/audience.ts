@@ -26,6 +26,8 @@ export function inAudience(state: IncidentState, audience: Audience, participant
   switch (audience.type) {
     case 'all':
       return true;
+    case 'command':
+      return participant.role === 'owner' || participant.role === 'commander';
     case 'direct':
       return audience.participantIds.includes(participant.id);
     case 'group': {
@@ -51,6 +53,8 @@ export function audienceLabel(state: IncidentState, audience: Audience): string 
   switch (audience.type) {
     case 'all':
       return 'Everyone';
+    case 'command':
+      return 'Command';
     case 'direct':
       return audience.participantIds
         .map((id) => state.participants[id]?.displayName ?? 'Someone')

@@ -1,4 +1,4 @@
-import type { Annotation, IncidentEvent } from '@lir/shared';
+import type { Annotation, IncidentEvent, MediaRef } from '@lir/shared';
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3001').replace(
   /\/$/,
@@ -598,6 +598,24 @@ export function getMediaUrl(
     `/api/incidents/${encodeURIComponent(incidentId)}/media/${encodeURIComponent(mediaId)}/url?variant=${variant}`,
     { headers: { authorization: `Bearer ${sessionToken}` } },
   ).then((result) => ({ ...result, url: `${API_BASE_URL}${result.url}` }));
+}
+
+/** Upload a recorded voice note; returns the media reference to attach to a message. */
+export function uploadVoiceNote(
+  incidentId: string,
+  recording: Blob,
+  meta: { durationMs: number; capturedAt: number; waveform?: number[]; transcript?: string },
+  sessionToken: string,
+) {
+  return request<{ media: MediaRef }>(`/api/incidents/${encodeURIComponent(incidentId)}/media/voice`, {
+    method: 'POST',
+    body: recording,
+    headers: {
+      authorization: `Bearer ${sessionToken}`,
+      'content-type': (recording.type || 'audio/webm').split(';')[0]!,
+      'x-voice-meta': encodeURIComponent(JSON.stringify(meta)),
+    },
+  });
 }
 
 export function markPhotoImportant(

@@ -1,3 +1,4 @@
+import { registerVoiceRoutes } from './media/voiceNotes.js';
 import { registerPhotoRoutes } from './media/photoUploads.js';
 import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
 import type { IncidentProjectionManager } from './realtime/projections.js';
@@ -74,6 +75,7 @@ const routeContracts: RouteContract[] = [
   { method: 'PUT', url: '/api/incidents/:id/media/uploads/:uploadId/:part' },
   { method: 'POST', url: '/api/incidents/:id/media/uploads/:uploadId/:part/complete' },
   { method: 'POST', url: '/api/incidents/:id/media/:mediaId/important' },
+  { method: 'POST', url: '/api/incidents/:id/media/voice' },
   { method: 'POST', url: '/api/incidents/:id/snapshots' },
   { method: 'GET', url: '/api/incidents/:id/sites/:siteId' },
 ];
@@ -188,6 +190,7 @@ function createAuthorizationApp() {
   } as unknown as IncidentProjectionManager;
   registerAnnotationRoutes(app, prisma, eventStore, projections);
   registerPhotoRoutes(app, prisma, eventStore, projections, config.UPLOAD_DIR);
+  registerVoiceRoutes(app, prisma, config.UPLOAD_DIR);
 
   return { app, prisma, registeredRoutes, sessionFindFirst, droneFindMany, eventStore };
 }

@@ -27,6 +27,9 @@ export const mediaRefSchema = z.object({
   caption: z.string().min(1).max(500).optional(),
   tags: z.array(z.string().min(1).max(40)).max(10).optional(),
   important: z.boolean().optional(),
+  /** Voice notes: up to 48 bars of loudness (0–1), and an optional browser transcript. */
+  waveform: z.array(z.number().min(0).max(1)).max(48).optional(),
+  transcript: z.string().min(1).max(1_000).optional(),
 });
 
 export type MediaKind = z.infer<typeof mediaKindSchema>;

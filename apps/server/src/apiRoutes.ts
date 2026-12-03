@@ -135,6 +135,7 @@ const inlineMediaMimeTypes = new Set([
   'audio/ogg',
   'audio/wav',
   'audio/webm',
+  'audio/mp4',
   'video/mp4',
   'video/webm',
 ]);

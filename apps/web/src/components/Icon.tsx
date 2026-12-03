@@ -24,6 +24,7 @@ export type IconName =
   | 'navigation'
   | 'people'
   | 'phone'
+  | 'play'
   | 'radio'
   | 'search'
   | 'send'
@@ -221,6 +222,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M11 18h2" />
     </>
   ),
+  play: <path d="M7 4.5v15l13-7.5-13-7.5Z" />,
   wifi: (
     <>
       <path d="M5 12.5a11 11 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0M12 20h.01" />

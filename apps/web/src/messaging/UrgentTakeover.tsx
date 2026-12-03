@@ -1,4 +1,4 @@
-import { messageIsFor, type Message } from '@lir/shared';
+import { haversineMeters, messageIsFor, type Message } from '@lir/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRealtimeStore } from '../realtime';
 
@@ -164,6 +164,20 @@ export function UrgentTakeover({
           From {sender} · {time}
           {incidentTitle ? ` · ${incidentTitle}` : ''}
         </p>
+        {message.context?.lat !== undefined && message.context.lng !== undefined && (
+          <p
+            className="urgent-takeover-location"
+            data-urgent-location={`${message.context.lat.toFixed(6)},${message.context.lng.toFixed(6)}`}
+          >
+            {(() => {
+              const place = { lat: message.context.lat, lng: message.context.lng };
+              const mine = selfParticipantId ? participants[selfParticipantId]?.position : undefined;
+              return mine
+                ? `Location: ${Math.round(haversineMeters(mine, place))} m from you`
+                : `Location: ${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}`;
+            })()}
+          </p>
+        )}
         {escalatedForMe > 0 && (
           <p className="urgent-takeover-reminder" data-urgent-escalated={escalatedForMe}>
             Command is waiting for your acknowledgement.

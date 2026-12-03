@@ -30,6 +30,8 @@ export interface PositionSharingApi {
   shareGps: () => void;
   stop: () => void;
   setManual: (point: { lat: number; lng: number }) => void;
+  /** MAYDAY: share GPS at the fastest rate. */
+  emergency: () => void;
 }
 
 /**
@@ -89,7 +91,12 @@ export function usePositionSharing(input: {
     [incidentId],
   );
 
-  return { status, shareGps, stop, setManual };
+  const emergency = useCallback(() => {
+    writeLocationChoice(incidentId, 'shared');
+    sharerRef.current?.startEmergency();
+  }, [incidentId]);
+
+  return { status, shareGps, stop, setManual, emergency };
 }
 
 type WakeLockSentinelLike = { release: () => Promise<void>; released?: boolean };

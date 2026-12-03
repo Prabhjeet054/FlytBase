@@ -22,6 +22,8 @@ export function conversationKey(message: Message, viewerId: string | undefined):
   switch (audience.type) {
     case 'all':
       return 'all';
+    case 'command':
+      return 'command';
     case 'direct': {
       const others = [message.from, ...audience.participantIds].filter((id) => id !== viewerId);
       return `direct:${[...new Set(others)].sort().join(',')}`;
@@ -38,6 +40,7 @@ export function conversationKey(message: Message, viewerId: string | undefined):
 /** The audience to reply to in a conversation. */
 export function audienceForKey(key: string, messages: readonly Message[]): Audience {
   if (key === 'all') return { type: 'all' };
+  if (key === 'command') return { type: 'command' };
   const [kind, rest = ''] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
   if (kind === 'direct') return { type: 'direct', participantIds: rest.split(',').filter(Boolean) };
   if (kind === 'group') return { type: 'group', groupId: rest };
