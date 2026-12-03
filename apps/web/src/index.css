@@ -2762,7 +2762,8 @@ input:focus-visible {
   font-size: 10px;
 }
 
-.review-timeline {
+.review-timeline,
+.review-feed {
   margin-top: 34px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -3239,6 +3240,7 @@ input:focus-visible {
   }
 
   .review-timeline,
+  .review-feed,
   .summary-card {
     break-inside: avoid;
     border-color: #bbb;
@@ -6624,3 +6626,27 @@ polyline.zone-mini-new {
 .voice-duration { font-variant-numeric: tabular-nums; font-size: 13px; }
 .voice-transcript { grid-column: 1 / -1; opacity: 0.8; }
 .urgent-takeover-location { font-size: 20px; font-weight: 700; }
+
+/* Incident feed: filters, search, unread line, condensed phone rows */
+.incident-feed { display: flex; flex-direction: column; min-height: 0; }
+.incident-feed .feed-list { overflow-y: auto; max-height: 60vh; }
+.incident-feed.compact .feed-list { max-height: none; }
+.feed-controls { display: grid; gap: 6px; padding: 4px 0 6px; }
+.feed-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.feed-important { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
+.feed-search { width: 100%; min-height: 34px; border-radius: 8px; border: 1px solid rgba(152, 162, 179, 0.6); background: transparent; color: inherit; padding: 0 10px; }
+.feed-item { cursor: pointer; }
+.feed-item.important .feed-item-title { color: #f97066; }
+.feed-item-body { display: grid; gap: 2px; min-width: 0; }
+.feed-item.compact .feed-item-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-item-meta { opacity: 0.8; }
+.feed-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.feed-new-line { margin: 6px 0; padding: 2px 8px; border-top: 2px solid #f97066; color: #f97066; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
+.feed-jump { align-self: center; position: sticky; top: 4px; z-index: 2; border-radius: 16px; border: 0; padding: 6px 12px; background: #1d4ed8; color: #fff; font-weight: 700; }
+.feed-keyframe { margin: 6px 0 0; }
+.feed-keyframe img { width: 100%; max-width: 360px; border-radius: 8px; display: block; }
+.feed-keyframe figcaption { font-size: 11px; opacity: 0.8; }
+.feed-sentinel { min-height: 24px; text-align: center; font-size: 12px; opacity: 0.7; padding: 8px 0; }
+.feed-minimap { display: block; margin-top: 4px; }
+.feed-item.compact:not(.expanded) { height: 56px; box-sizing: border-box; overflow: hidden; }
+.feed-item.compact:not(.expanded) .feed-item-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

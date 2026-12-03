@@ -18,6 +18,10 @@ import { verifyChainRows, type ChainVerification } from './verifyChain.js';
 
 export type EventListQuery = {
   afterSeq?: number;
+  /** Only events before this seq (for paging back through history). */
+  beforeSeq?: number;
+  /** Newest first, so `limit` takes the latest events. */
+  newestFirst?: boolean;
   limit: number;
   types?: IncidentEventType[];
   from?: number;
@@ -104,13 +108,20 @@ export class EventStore {
     const rows = await this.prisma.event.findMany({
       where: {
         incidentId,
-        ...(query.afterSeq !== undefined ? { seq: { gt: query.afterSeq } } : {}),
+        ...(query.afterSeq !== undefined || query.beforeSeq !== undefined
+          ? {
+              seq: {
+                ...(query.afterSeq !== undefined ? { gt: query.afterSeq } : {}),
+                ...(query.beforeSeq !== undefined ? { lt: query.beforeSeq } : {}),
+              },
+            }
+          : {}),
         ...(query.types !== undefined && query.types.length > 0
           ? { type: { in: query.types } }
           : {}),
         ...(recordedAt !== undefined ? { recordedAt } : {}),
       },
-      orderBy: { seq: 'asc' },
+      orderBy: { seq: query.newestFirst ? 'desc' : 'asc' },
       take: query.limit,
     });
     return rows.map((row) => readStoredEvent(row));

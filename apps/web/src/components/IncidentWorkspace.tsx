@@ -1,4 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -35,7 +44,7 @@ import {
   PhoneLiveViewer,
   usePhoneLiveSender,
 } from '../live/PhoneLive';
-import { PhotoComposer, PhotoFeedRow, PhotoUploadsTray } from '../media/PhotoComposer';
+import { PhotoComposer, PhotoUploadsTray } from '../media/PhotoComposer';
 import { KnowledgeWatcher } from '../annotations/SiteKnowledge';
 import { photoUploader, usePhotoJobs } from '../media/photoUploader';
 import { droneColor, footprintForMap } from './droneMapModel';
@@ -47,7 +56,14 @@ import { IncidentClosedScreen } from './IncidentClosedScreen';
 import { IncidentStatusBar } from './IncidentStatusBar';
 import { PeopleRoster } from './PeopleRoster';
 import { RealtimeDebugPanel } from './RealtimeDebugPanel';
-import { RealtimeClient, realtimeStore, serverNow, useRealtimeStore, type ConnectionState } from '../realtime';
+import { IncidentFeed, useMediaQuery } from '../feed/IncidentFeed';
+import {
+  RealtimeClient,
+  realtimeStore,
+  serverNow,
+  useRealtimeStore,
+  type ConnectionState,
+} from '../realtime';
 import { ThemeToggle } from './ThemeToggle';
 import { useUiStore } from '../stores/ui';
 import { LocationSharingCard } from '../position/LocationSharingCard';
@@ -55,7 +71,11 @@ import { readLocationChoice, usePositionSharing } from '../position/usePositionS
 import { buildMapPeople } from '../map/mapPeople';
 import { ZoneChangeWatcher } from '../annotations/ZoneChangeBanner';
 import { MessagingPanel, type MessageSendInput } from '../messaging/MessagingPanel';
-import { MessagingContext, useMessagingActions, type MessagingActions } from '../messaging/MessagingContext';
+import {
+  MessagingContext,
+  useMessagingActions,
+  type MessagingActions,
+} from '../messaging/MessagingContext';
 import { useMessageDelivery } from '../messaging/useMessageDelivery';
 import { UrgentTakeover } from '../messaging/UrgentTakeover';
 import { FieldStatusBar, type FieldStatus } from '../messaging/FieldStatusBar';
@@ -66,34 +86,6 @@ const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
 
 type WorkspaceMode = 'operator' | 'participant';
 type WorkspaceTab = 'Feed' | 'People' | 'Drones' | 'Messages';
-
-const feedItems = [
-  {
-    time: '14:26',
-    text: 'Search sector 03 updated',
-    detail: 'Alex Morgan · Operator',
-    icon: 'target' as const,
-  },
-  {
-    time: '14:21',
-    text: 'Team Alpha checked in',
-    detail: 'Riley Chen · Field',
-    icon: 'people' as const,
-  },
-  {
-    time: '14:18',
-    text: 'UAV 02 live view available',
-    detail: 'North ridge · Drone',
-    icon: 'drone' as const,
-  },
-  {
-    time: '14:12',
-    text: 'Medic team en route',
-    detail: 'Samira Khan · Team Bravo',
-    icon: 'navigation' as const,
-  },
-];
-
 
 const tabs: { name: WorkspaceTab; icon: IconName }[] = [
   { name: 'Feed', icon: 'activity' },
@@ -192,6 +184,8 @@ function FeedPanel({
   siteId,
   viewerParticipantId,
   onOpenLive,
+  getClient,
+  compact = false,
 }: {
   handoverAnnouncement: { text: string; time: string } | null;
   incidentId?: string;
@@ -199,112 +193,46 @@ function FeedPanel({
   siteId?: string;
   viewerParticipantId?: string;
   onOpenLive?: (shareId: string) => void;
+  getClient: () => RealtimeClient | null;
+  compact?: boolean;
 }) {
-  const media = useRealtimeStore((state) => state.incidentState.media);
-  const messages = useRealtimeStore((state) => state.incidentState.messages);
-  const participants = useRealtimeStore((state) => state.incidentState.participants);
-  const photos = Object.values(media)
-    .filter((item) => item.kind === 'photo')
-    .sort((left, right) => right.capturedAt - left.capturedAt);
-  const snapshots = Object.values(media)
-    .filter(
-      (item) =>
-        item.kind === 'snapshot' &&
-        Object.values(messages).some((message) =>
-          message.attachments.some((attachment) => attachment.id === item.id),
-        ),
-    )
-    .sort((left, right) => right.capturedAt - left.capturedAt);
-
+  if (!incidentId) return null;
   return (
-    <section className="panel-section feed-panel">
-      <div className="panel-section-heading">
-        <div>
-          <h2>Incident feed</h2>
-          <span className="panel-subtitle">Latest updates</span>
-        </div>
-        <span className="feed-unread">2 NEW</span>
-      </div>
-      <div className="feed-list">
-        {incidentId && onOpenLive && (
-          <LiveShareFeedCards
-            incidentId={incidentId}
-            {...(siteId ? { siteId } : {})}
-            sessionToken={sessionToken ?? null}
-            {...(viewerParticipantId ? { selfParticipantId: viewerParticipantId } : {})}
-            onOpen={onOpenLive}
-          />
-        )}
-        {incidentId &&
-          photos.map((item) => (
-            <PhotoFeedRow
-              key={item.id}
+    <IncidentFeed
+      incidentId={incidentId}
+      sessionToken={sessionToken ?? null}
+      {...(siteId ? { siteId } : {})}
+      {...(viewerParticipantId ? { viewerParticipantId } : {})}
+      getClient={getClient}
+      compact={compact}
+      pinned={
+        <>
+          {onOpenLive && (
+            <LiveShareFeedCards
               incidentId={incidentId}
-              media={item}
-              senderName={participants[item.sharedBy]?.displayName ?? 'Someone'}
+              {...(siteId ? { siteId } : {})}
               sessionToken={sessionToken ?? null}
+              {...(viewerParticipantId ? { selfParticipantId: viewerParticipantId } : {})}
+              onOpen={onOpenLive}
             />
-          ))}
-        {snapshots.map((item) => {
-          const caption = Object.values(messages).find((message) =>
-            message.attachments.some((attachment) => attachment.id === item.id),
-          )?.body;
-          return (
-            <article className="feed-row" data-feed-snapshot="true" key={item.id}>
-              <time>
-                {new Date(item.capturedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                })}
-              </time>
+          )}
+          {handoverAnnouncement && (
+            <article className="feed-row handover-feed-row">
+              <time>{handoverAnnouncement.time}</time>
               <span className="feed-icon">
-                <Icon name="camera" size={15} />
+                <Icon name="people" size={15} />
               </span>
               <div>
-                <strong>{caption ?? 'Drone snapshot'}</strong>
-                <small>
-                  Snapshot
-                  {item.headingDeg !== undefined
-                    ? ` · heading ${Math.round(item.headingDeg)}°`
-                    : ''}
-                </small>
+                <strong>{handoverAnnouncement.text}</strong>
+                <small>Command handover · incident event log</small>
               </div>
             </article>
-          );
-        })}
-        {handoverAnnouncement && (
-          <article className="feed-row handover-feed-row">
-            <time>{handoverAnnouncement.time}</time>
-            <span className="feed-icon">
-              <Icon name="people" size={15} />
-            </span>
-            <div>
-              <strong>{handoverAnnouncement.text}</strong>
-              <small>Command handover · incident event log</small>
-            </div>
-          </article>
-        )}
-        {feedItems.map((item) => (
-          <article className="feed-row" key={item.time}>
-            <time>{item.time}</time>
-            <span className="feed-icon">
-              <Icon name={item.icon} size={15} />
-            </span>
-            <div>
-              <strong>{item.text}</strong>
-              <small>{item.detail}</small>
-            </div>
-          </article>
-        ))}
-      </div>
-      <button className="panel-action" type="button">
-        View full timeline <Icon name="arrow" size={15} />
-      </button>
-    </section>
+          )}
+        </>
+      }
+    />
   );
 }
-
 
 function MessagesPanel({
   canSendUrgent = false,
@@ -361,8 +289,10 @@ function MobileContent({
   onSendToParamedics,
   messagePrefill,
   onOpenLive,
+  getClient,
 }: {
   onOpenLive?: (shareId: string) => void;
+  getClient: () => RealtimeClient | null;
   messagePrefill?: { text: string; token: number } | null;
   tab: WorkspaceTab;
   handoverAnnouncement: { text: string; time: string } | null;
@@ -433,6 +363,8 @@ function MobileContent({
       {...(siteId ? { siteId } : {})}
       {...(viewerParticipantId ? { viewerParticipantId } : {})}
       {...(onOpenLive ? { onOpenLive } : {})}
+      getClient={getClient}
+      compact
     />
   );
 }
@@ -571,6 +503,8 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [viewingShareId, setViewingShareId] = useState<string | null>(null);
   const liveNotice = useCallback((text: string) => addToast(text, 'info'), [addToast]);
   const getRealtimeClient = useCallback(() => realtimeClientRef.current, []);
+  // The side panel is hidden on phones; its feed would only duplicate the sheet's work.
+  const phoneWidth = useMediaQuery('(max-width: 767px)');
   const selfIdForLive = stateQuery.data?.participants.find((participant) => participant.isSelf)?.id;
   const liveSender = usePhoneLiveSender({
     getClient: getRealtimeClient,
@@ -919,7 +853,11 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   }, []);
   const markMessageRead = useCallback((messageId: string) => {
     const at = Math.round(serverNow());
-    void realtimeClientRef.current?.sendCommand('receipt.update', { messageId, deliveredAt: at, readAt: at });
+    void realtimeClientRef.current?.sendCommand('receipt.update', {
+      messageId,
+      deliveredAt: at,
+      readAt: at,
+    });
   }, []);
   const ackMessage = useCallback((messageId: string) => {
     const at = Math.round(serverNow());
@@ -938,14 +876,24 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const messagingActions = useMemo<MessagingActions>(
     () => ({
       incidentId,
-      ...(incidentQuery.data?.incident.siteId ? { siteId: incidentQuery.data.incident.siteId } : {}),
+      ...(incidentQuery.data?.incident.siteId
+        ? { siteId: incidentQuery.data.incident.siteId }
+        : {}),
       sessionToken: incidentSessionToken,
       send: sendMessage,
       read: markMessageRead,
       ack: ackMessage,
       createGroup,
     }),
-    [incidentId, incidentQuery.data?.incident.siteId, incidentSessionToken, sendMessage, markMessageRead, ackMessage, createGroup],
+    [
+      incidentId,
+      incidentQuery.data?.incident.siteId,
+      incidentSessionToken,
+      sendMessage,
+      markMessageRead,
+      ackMessage,
+      createGroup,
+    ],
   );
   useMessageDelivery(selfIdForLive, (messageId) => {
     void realtimeClientRef.current?.sendCommand('receipt.update', {
@@ -957,7 +905,9 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const selfForStatus = stateQuery.data?.participants.find((participant) => participant.isSelf);
   const sendFieldStatus = useCallback(
     (status: FieldStatus) => {
-      const me = selfForStatus ? realtimeStore.getState().incidentState.participants[selfForStatus.id] : undefined;
+      const me = selfForStatus
+        ? realtimeStore.getState().incidentState.participants[selfForStatus.id]
+        : undefined;
       const help = status === 'Need help';
       void realtimeClientRef.current?.sendCommand('message.send', {
         audience: { type: 'command' },
@@ -988,7 +938,13 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     positionSharing.emergency();
     void realtimeClientRef.current?.sendCommand('message.send', {
       audience: position
-        ? { type: 'radius', lat: position.lat, lng: position.lng, radiusM: MAYDAY_RADIUS_M, label: `within ${MAYDAY_RADIUS_M} m of ${name}` }
+        ? {
+            type: 'radius',
+            lat: position.lat,
+            lng: position.lng,
+            radiusM: MAYDAY_RADIUS_M,
+            label: `within ${MAYDAY_RADIUS_M} m of ${name}`,
+          }
         : { type: 'command' },
       priority: 'urgent',
       requiresAck: true,
@@ -1128,777 +1084,803 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
 
   return (
     <MessagingContext.Provider value={messagingActions}>
-    <main
-      className={`incident-workspace ${layoutMode}-layout ${isOperator ? 'operator-workspace' : 'participant-workspace'} ${layoutMode === 'phone' ? `sheet-level-${sheetLevel}` : ''}`}
-      data-connection-state={connectionState}
-      data-viewer-offline={viewerOffline ? 'true' : 'false'}
-    >
-      <ConnectionBanner />
-      <PhoneLiveSenderBar sender={liveSender} />
-      <LiveRequestPrompt
-        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
-        onAccept={(requestId) => void liveSender.start(requestId)}
-        onDecline={(requestId) =>
-          void realtimeClientRef.current?.sendCommand('live_share.decline', { requestId })
-        }
-      />
-      {viewingShareId && (
-        <PhoneLiveViewer
-          shareId={viewingShareId}
-          incidentId={incidentId}
-          {...(incident.siteId ? { siteId: incident.siteId } : {})}
-          sessionToken={incidentSessionToken}
-          onClose={() => setViewingShareId(null)}
-        />
-      )}
-      <DroneLeavingBanner viewerParticipantId={selfParticipant?.id} viewedDroneId={viewedDroneId} />
-      <KnowledgeWatcher
-        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
-        onAck={(annotationId) => {
-          const at = Math.round(serverNow());
-          void realtimeClientRef.current?.sendCommand('receipt.update', {
-            messageId: annotationId,
-            subject: 'knowledge',
-            deliveredAt: at,
-            readAt: at,
-            ackedAt: at,
-          });
-        }}
-      />
-      <ZoneChangeWatcher
-        selfParticipantId={selfParticipant?.id}
-        onSeen={(zoneId) => {
-          const at = Math.round(serverNow());
-          void realtimeClientRef.current?.sendCommand('receipt.update', {
-            messageId: zoneId,
-            subject: 'zone',
-            deliveredAt: at,
-            readAt: at,
-            ackedAt: at,
-          });
-        }}
-      />
-      {layoutMode === 'phone' ? (
-        <header className="mobile-status-bar">
-          <IncidentStatusBar
-            incident={incident}
-            serverTime={serverTime}
-            compact
-            selfParticipantId={selfParticipant?.id}
-          />
-          <div className="mobile-status-actions">
-            {canManageInvites && (
-              <button
-                type="button"
-                className="mobile-invite-button"
-                onClick={() => setInviteSheetOpen(true)}
-              >
-                Invite
-              </button>
-            )}
-            {isCurrentOwner && (
-              <>
-                <button
-                  type="button"
-                  className="mobile-invite-button"
-                  onClick={() => setHandoverDialogOpen(true)}
-                >
-                  Hand over
-                </button>
-                <button
-                  type="button"
-                  className="mobile-invite-button"
-                  onClick={() => {
-                    setCommandError(null);
-                    setEndDialogOpen(true);
-                  }}
-                >
-                  End
-                </button>
-              </>
-            )}
-            {isOperator && (
-              <button
-                type="button"
-                className="mobile-invite-button"
-                onClick={() => setInviteSheetOpen(true)}
-              >
-                <Icon name="people" size={16} /> Invite
-              </button>
-            )}
-            <ThemeToggle />
-            <FreshnessBadge state={connectionFreshness[connectionState]} compact />
-          </div>
-        </header>
-      ) : (
-        <header className="workspace-header">
-          <Link className="brand-lockup workspace-brand" to="/">
-            <span className="brand-mark">
-              <Icon name="radio" size={19} />
-            </span>
-            <span>
-              FIELD<span className="brand-divider">/</span>LINK
-            </span>
-          </Link>
-          <div className="workspace-incident-title">
-            <IncidentStatusBar
-              incident={incident}
-              serverTime={serverTime}
-              selfParticipantId={selfParticipant?.id}
-            />
-            <span className="incident-id">{incident.id.slice(0, 8).toUpperCase()}</span>
-          </div>
-          <div className="header-controls">
-            <button type="button" className="header-control" onClick={() => setAlertOpen(true)}>
-              <Icon name="alert" size={16} /> Alert
-            </button>
-            {isCurrentOwner && (
-              <>
-                <button
-                  type="button"
-                  className="header-control"
-                  onClick={() => {
-                    setCommandError(null);
-                    setHandoverDialogOpen(true);
-                  }}
-                >
-                  <Icon name="people" size={16} /> Hand over command
-                </button>
-                <button
-                  type="button"
-                  className="header-control command-end-button"
-                  onClick={() => {
-                    setCommandError(null);
-                    setEndDialogOpen(true);
-                  }}
-                >
-                  End incident
-                </button>
-              </>
-            )}
-            {canManageInvites && (
-              <button
-                type="button"
-                className="header-control"
-                onClick={() => setInviteSheetOpen(true)}
-              >
-                <Icon name="people" size={16} /> Invite people
-              </button>
-            )}
-            {isOperator && (
-              <Link className="header-control" to={`/review/${incidentId}`}>
-                <Icon name="activity" size={16} /> Review
-              </Link>
-            )}
-            <ThemeToggle />
-          </div>
-        </header>
-      )}
-
-      {!isOperator && handoverQuery.data?.handover && (
-        <section className="handover-offer-banner" role="status">
-          <div>
-            <strong>Command handover awaiting your acceptance</strong>
-            <span>From {handoverQuery.data.handover.fromDisplayName}</span>
-            <p>{handoverQuery.data.handover.note}</p>
-          </div>
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={commandBusy}
-            onClick={() => void acceptPendingHandover()}
-          >
-            {commandBusy ? 'Accepting…' : 'Accept command'}
-          </button>
-        </section>
-      )}
-
-      <div className="workspace-body">
-        <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
-          <div className="left-panel-tabs" role="tablist" aria-label="People and drones">
-            <button
-              type="button"
-              role="tab"
-              className={leftTab === 'People' ? 'active' : ''}
-              aria-selected={leftTab === 'People'}
-              onClick={() => setLeftTab('People')}
-            >
-              People
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={leftTab === 'Drones' ? 'active' : ''}
-              aria-selected={leftTab === 'Drones'}
-              onClick={() => setLeftTab('Drones')}
-            >
-              Drones
-            </button>
-          </div>
-          <div className="left-panel-body">
-            {leftTab === 'People' ? (
-              <PeopleRoster
-                incidentId={incidentId}
-                incidentLocation={incident.location}
-                participants={stateQuery.data?.participants}
-                teams={stateQuery.data?.teams}
-                sessionToken={incidentSessionToken}
-              />
-            ) : (
-              <DronesPanel
-                drones={dronesQuery.data?.drones ?? []}
-                incidentId={incidentId}
-                sessionToken={incidentSessionToken}
-                siteId={incident.siteId}
-                viewerParticipantId={selfParticipant?.id}
-                layout="desktop"
-                canManageDrones={isCurrentOwner || isOperator}
-                onRequestStill={requestDroneStill}
-                focusRequest={droneFocus}
-                incidentLocation={incident.location}
-                onDetailChange={handleDroneDetail}
-                onMarkPlace={markPlace}
-                onShareView={(input) => void shareLiveView(input)}
-                onSendToParamedics={sendDetectionToParamedics}
-              />
-            )}
-          </div>
-          <div className="left-panel-bottom">
-            <span className="privacy-lock">
-              <Icon name="shield" size={14} /> Incident-only access
-            </span>
-            {isOperator && (
-              <button className="text-button" type="button" onClick={() => setAlertOpen(true)}>
-                Preview urgent alert
-              </button>
-            )}
-            {(isCurrentOwner || isOperator) && (
-              <button
-                className="text-button"
-                type="button"
-                aria-expanded={debugStatsOpen}
-                onClick={() => setDebugStatsOpen((open) => !open)}
-              >
-                Network debug
-              </button>
-            )}
-          </div>
-          {(isCurrentOwner || isOperator) && debugStatsOpen && (
-            <RealtimeDebugPanel incidentId={incidentId} sessionToken={incidentSessionToken} />
-          )}
-        </aside>
-
-        <section className="map-panel" aria-label="Live incident map">
-          <Suspense
-            fallback={
-              <div className="map-loading">
-                <Icon name="radio" size={20} />
-                <span>Loading map view…</span>
-              </div>
-            }
-          >
-            <IncidentMap
-              siteId={incident.siteId}
-              incidentId={incident.id}
-              sessionToken={incidentSessionToken}
-              location={incident.location}
-              onMapVisible={markMapVisible}
-              viewerRole={selfParticipant?.role}
-              viewerParticipantId={selfParticipant?.id}
-              teams={(stateQuery.data?.teams ?? []).map((team) => team.name)}
-              participantNames={Object.fromEntries(
-                (stateQuery.data?.participants ?? []).map((participant) => [
-                  participant.id,
-                  participant.displayName,
-                ]),
-              )}
-              onSubmitAnnotation={async (draft) => {
-                if (!incidentSessionToken) {
-                  return { ok: false as const, message: 'Join the incident to draw on the map.' };
-                }
-                try {
-                  const created = await createAnnotation(incident.id, incidentSessionToken, draft);
-                  addToast(
-                    `${created.annotation.callsign ?? ''} ${created.annotation.label} added to the map.`.trim(),
-                    'success',
-                  );
-                  return { ok: true as const };
-                } catch (error) {
-                  const overlap =
-                    error instanceof ApiError &&
-                    typeof error.body === 'object' &&
-                    error.body !== null &&
-                    'overlap' in error.body
-                      ? (error.body as { overlap: { overlap: number[][][][] } }).overlap.overlap
-                      : undefined;
-                  return {
-                    ok: false as const,
-                    message: error instanceof Error ? error.message : 'Could not save to the map.',
-                    ...(overlap ? { overlap } : {}),
-                  };
-                }
-              }}
-              onSetWind={async (wind) => {
-                if (!incidentSessionToken) return 'Join the incident first.';
-                try {
-                  await setIncidentWind(incident.id, incidentSessionToken, wind);
-                  return null;
-                } catch (error) {
-                  return error instanceof Error ? error.message : 'Could not set the wind.';
-                }
-              }}
-              onDiscussAnnotation={({ callsign, label }) => {
-                setMessagePrefill({
-                  text: callsign ? `#${callsign} ` : `${label}: `,
-                  token: Date.now(),
-                });
-                setActiveTab('Messages');
-                setSheetLevel(2);
-              }}
-              people={buildMapPeople(
-                stateQuery.data?.participants,
-                realtimeParticipants,
-                presenceMeta,
-              )}
-              viewerPosition={
-                selfParticipant ? (realtimeParticipants[selfParticipant.id]?.position ?? null) : null
-              }
-              onMessagePerson={(participantId) => {
-                const target = realtimeParticipants[participantId];
-                setMessagePrefill({
-                  text: `@${target?.displayName ?? 'responder'} `,
-                  token: Date.now(),
-                });
-                setActiveTab('Messages');
-                setSheetLevel(2);
-              }}
-              onOpenLiveView={setViewingShareId}
-              onRequestLiveView={(participantId) => {
-                const target = realtimeParticipants[participantId];
-                void realtimeClientRef.current?.sendCommand('live_share.request', { participantId });
-                addToast(`Asked ${target?.displayName ?? 'them'} to show you their camera.`, 'success');
-              }}
-              onAskDroneWatch={(participantId) => {
-                const target = realtimeParticipants[participantId];
-                void realtimeClientRef.current?.sendCommand('drone_request.submit', {
-                  kind: 'follow',
-                  target: { participantId },
-                  note: `Watch over ${target?.displayName ?? 'this responder'}`,
-                });
-                addToast(
-                  `Asked the drone team to watch over ${target?.displayName ?? 'them'}.`,
-                  'success',
-                );
-              }}
-              dronePositions={Object.values(realtimeDrones).flatMap((drone) => {
-                if (!drone.attached || !drone.position) return [];
-                const linked = drone.status !== 'disconnected' && drone.status !== 'offline';
-                return [
-                  {
-                    id: drone.id,
-                    name: drone.name,
-                    lat: drone.position.lat,
-                    lng: drone.position.lng,
-                    headingDeg: drone.position.headingDeg ?? drone.camera?.headingDeg ?? 0,
-                    altM: drone.camera?.altM,
-                    capturedAt: drone.position.capturedAt,
-                    receivedAt: drone.position.receivedAt,
-                    cameraCapturedAt: drone.camera?.capturedAt,
-                    cameraReceivedAt: drone.camera?.receivedAt,
-                    sourceConnected: linked,
-                    isLastKnown: !linked,
-                    color: droneColor(drone.id),
-                    trail: droneTrails[drone.id],
-                    footprint: footprintForMap(drone),
-                  },
-                ];
-              })}
-              onSelectDrone={openDroneFromMap}
-              onSendToParamedics={sendDetectionToParamedics}
-              onMarkPlace={markPlace}
-              onSharePoint={sharePoint}
-              onAskDroneLook={askDroneToLook}
-              onManualPosition={(position) => {
-                positionSharing.setManual(position);
-                setManualPlacementEnabled(false);
-                addToast('Your position is set by hand.', 'success');
-              }}
-            />
-          </Suspense>
-          {!isOperator && mapVisible && coachStep !== null && (
-            <section className="map-coach-card" role="dialog" aria-label="Quick map guide">
-              <p className="eyebrow">QUICK GUIDE · {coachStep + 1} OF 3</p>
-              <h2>{coachSteps[coachStep].title}</h2>
-              <p>{coachSteps[coachStep].detail}</p>
-              <div className="map-coach-actions">
-                <button type="button" className="text-button" onClick={finishCoach}>
-                  Skip
-                </button>
-                <button type="button" className="button button-primary" onClick={nextCoachStep}>
-                  {coachStep === 2 ? 'Done' : 'Next'}
-                </button>
-              </div>
-            </section>
-          )}
-          {!isOperator && mapVisible && coachStep === null && locationPromptVisible && (
-            <section className="map-location-prompt" aria-label="Location sharing">
-              <p>Share your location so the team and drone pilot know where you are.</p>
-              <div>
-                <button type="button" className="button button-primary" onClick={requestLocation}>
-                  Share location
-                </button>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => dismissLocationPrompt('later')}
-                >
-                  Not now
-                </button>
-              </div>
-            </section>
-          )}
-          {!isOperator && mapVisible && (
-            <div className="manual-location-control">
-              <LocationSharingCard
-                status={positionSharing.status}
-                isRemote={selfRole === 'remote'}
-                onShareGps={() => {
-                  dismissLocationPrompt('shared');
-                  positionSharing.shareGps();
-                }}
-                onStop={positionSharing.stop}
-                onPlaceManually={() => setManualPlacementEnabled((enabled) => !enabled)}
-              />
-              {manualPlacementEnabled && (
-                <span className="manual-location-hint">
-                  Long-press (or right-click) the map and choose “I am here”.
-                </span>
-              )}
-            </div>
-          )}
-          <div className="map-toolbar">
-            <button
-              className="map-tool-button"
-              type="button"
-              aria-label="Center map"
-              onClick={() => addToast('Map centering is a preview control.', 'info')}
-            >
-              <Icon name="target" size={17} />
-            </button>
-            <button
-              className="map-tool-button"
-              type="button"
-              aria-label="Map layers"
-              onClick={() => addToast('Map layer controls are a preview.', 'info')}
-            >
-              <Icon name="layers" size={17} />
-            </button>
-          </div>
-          <div className="map-legend">
-            <span>
-              <i className="legend-team" /> Team
-            </span>
-            <span>
-              <i className="legend-aircraft" /> Aircraft
-            </span>
-            <span>
-              <i className="legend-boundary" /> Search area
-            </span>
-          </div>
-          <div className="map-live-chip">
-            <FreshnessBadge state={connectionFreshness[connectionState]} compact />
-            <span>{viewerOffline ? 'Offline — last known map' : 'Map data current'}</span>
-          </div>
-        </section>
-
-        <aside className="workspace-panel right-panel" aria-label="Incident messages and timeline">
-          <MessagesPanel
-            canSendUrgent={canManageInvites}
-            onSendMessage={sendQuickMessage}
-            viewerParticipantId={selfParticipant?.id}
-            prefill={messagePrefill}
-          />
-          <PanelDivider />
-          <FeedPanel
-            handoverAnnouncement={handoverAnnouncement}
-            incidentId={incidentId}
-            sessionToken={incidentSessionToken}
-            {...(incident.siteId ? { siteId: incident.siteId } : {})}
-            {...(selfParticipant?.id ? { viewerParticipantId: selfParticipant.id } : {})}
-            onOpenLive={setViewingShareId}
-          />
-          <button
-            type="button"
-            className="urgent-preview-button"
-            onClick={() => setAlertOpen(true)}
-          >
-            <Icon name="alert" size={16} /> Preview urgent message
-          </button>
-        </aside>
-      </div>
-
-      {layoutMode === 'phone' && (
-        <>
-          <section
-            className={`bottom-sheet ${droneDetailOpen && activeTab === 'Drones' ? 'sheet-level-detail' : `sheet-level-${sheetLevel}`}`}
-            aria-label={`${activeTab} panel`}
-          >
-            <button
-              className="sheet-handle"
-              type="button"
-              aria-label="Change panel height"
-              onClick={() => setSheetLevel((current) => (current + 1) % 3)}
-            >
-              <span />
-            </button>
-            {selfParticipant?.role === 'field' && (
-              <FieldStatusBar onStatus={sendFieldStatus} onMayday={() => void sendMayday()} />
-            )}
-            <div className="sheet-heading">
-              <div className="sheet-tabs" role="tablist" aria-label="Incident panels">
-                {tabs.map((tab) => (
-                  <button
-                    className={`sheet-tab ${activeTab === tab.name ? 'active' : ''}`}
-                    key={tab.name}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === tab.name}
-                    onClick={() => {
-                      setActiveTab(tab.name);
-                      if (tab.name !== 'Drones') setDroneDetailOpen(false);
-                    }}
-                  >
-                    <Icon name={tab.icon} size={16} />
-                    <span>{tab.name}</span>
-                    {tab.name === 'Feed' && <i className="tab-unread-dot" />}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="sheet-expand-button"
-                aria-label="Snap panel to next height"
-                onClick={() => setSheetLevel((current) => (current + 1) % 3)}
-              >
-                <Icon name="chevron" size={17} />
-              </button>
-            </div>
-            <div className="sheet-content">
-              <MobileContent
-                tab={activeTab}
-                handoverAnnouncement={handoverAnnouncement}
-                participants={stateQuery.data?.participants}
-                teams={stateQuery.data?.teams}
-                drones={dronesQuery.data?.drones ?? []}
-                incidentId={incidentId}
-                incidentLocation={incident.location}
-                siteId={incident.siteId}
-                viewerParticipantId={selfParticipant?.id}
-                sessionToken={incidentSessionToken}
-                canSendUrgent={canManageInvites}
-                onSendMessage={sendQuickMessage}
-                onRequestStill={requestDroneStill}
-                focusRequest={droneFocus}
-                onDroneDetailChange={handleDroneDetail}
-                onMarkPlace={markPlace}
-                onShareView={(input) => void shareLiveView(input)}
-                onSendToParamedics={sendDetectionToParamedics}
-                messagePrefill={messagePrefill}
-                onOpenLive={setViewingShareId}
-              />
-            </div>
-          </section>
-          <PhotoUploadsTray jobs={photoJobs} onDismiss={(clientId) => uploader.dismiss(clientId)} />
-          {photoOpen && (
-            <PhotoComposer
-              incidentId={incidentId}
-              {...(incident.siteId ? { siteId: incident.siteId } : {})}
-              sessionToken={incidentSessionToken}
-              {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
-              teams={photoTeams}
-              uploader={uploader}
-              onClose={() => setPhotoOpen(false)}
-            />
-          )}
-          <div className="share-fab-wrap">
-            {shareOpen && <ActionMenu onAction={handleShareAction} />}
-            <button
-              type="button"
-              className={`share-fab ${shareOpen ? 'share-fab-open' : ''}`}
-              onClick={toggleShareMenu}
-              aria-expanded={shareOpen}
-            >
-              <Icon name={shareOpen ? 'close' : 'share'} size={19} />
-              <span>{shareOpen ? 'Close' : 'Share'}</span>
-            </button>
-          </div>
-        </>
-      )}
-
-      {layoutMode !== 'phone' && (
-        <div className="tablet-status-strip">
-          <span>
-            <span className="live-dot" /> LIVE INCIDENT
-          </span>
-          <FreshnessBadge state={connectionFreshness[connectionState]} compact />
-          <span>{viewerOffline ? 'Offline mode' : 'Last synced just now'}</span>
-        </div>
-      )}
-
-      {alertOpen && (
-        <FullScreenAlert incidentTitle={incident.title} onClose={() => setAlertOpen(false)} />
-      )}
-      <UrgentTakeover
-        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
-        incidentTitle={incident.title}
-        onSeen={(message) => {
-          const at = Math.round(serverNow());
-          void realtimeClientRef.current?.sendCommand('receipt.update', {
-            messageId: message.id,
-            deliveredAt: at,
-            readAt: at,
-          });
-        }}
-        onAcknowledge={(message) => {
-          const at = Math.round(serverNow());
-          void realtimeClientRef.current?.sendCommand('receipt.update', {
-            messageId: message.id,
-            deliveredAt: at,
-            readAt: at,
-            ackedAt: at,
-          });
-        }}
-      />
-      {canManageInvites && (
-        <UrgentDeliveryPanel
+      <main
+        className={`incident-workspace ${layoutMode}-layout ${isOperator ? 'operator-workspace' : 'participant-workspace'} ${layoutMode === 'phone' ? `sheet-level-${sheetLevel}` : ''}`}
+        data-connection-state={connectionState}
+        data-viewer-offline={viewerOffline ? 'true' : 'false'}
+      >
+        <ConnectionBanner />
+        <PhoneLiveSenderBar sender={liveSender} />
+        <LiveRequestPrompt
           {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
-          onResend={(messageId, participantIds) => {
-            void realtimeClientRef.current?.sendCommand('message.resend', {
-              messageId,
-              ...(participantIds ? { participantIds } : {}),
+          onAccept={(requestId) => void liveSender.start(requestId)}
+          onDecline={(requestId) =>
+            void realtimeClientRef.current?.sendCommand('live_share.decline', { requestId })
+          }
+        />
+        {viewingShareId && (
+          <PhoneLiveViewer
+            shareId={viewingShareId}
+            incidentId={incidentId}
+            {...(incident.siteId ? { siteId: incident.siteId } : {})}
+            sessionToken={incidentSessionToken}
+            onClose={() => setViewingShareId(null)}
+          />
+        )}
+        <DroneLeavingBanner
+          viewerParticipantId={selfParticipant?.id}
+          viewedDroneId={viewedDroneId}
+        />
+        <KnowledgeWatcher
+          {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+          onAck={(annotationId) => {
+            const at = Math.round(serverNow());
+            void realtimeClientRef.current?.sendCommand('receipt.update', {
+              messageId: annotationId,
+              subject: 'knowledge',
+              deliveredAt: at,
+              readAt: at,
+              ackedAt: at,
             });
           }}
         />
-      )}
-      {endDialogOpen && (
-        <div className="command-dialog-backdrop">
-          <form
-            className="command-dialog"
-            aria-labelledby="end-incident-title"
-            onSubmit={(event) => void submitEndIncident(event)}
-          >
-            <p className="eyebrow">CLOSE INCIDENT</p>
-            <h2 id="end-incident-title">End this incident?</h2>
-            <p>
-              Everyone will be removed, all sessions and invites revoked, and participant access
-              closed. The operator review remains available.
-            </p>
-            <label>
-              Type END to confirm
-              <input
-                autoFocus
-                autoComplete="off"
-                value={endConfirmation}
-                onChange={(event) => setEndConfirmation(event.target.value)}
+        <ZoneChangeWatcher
+          selfParticipantId={selfParticipant?.id}
+          onSeen={(zoneId) => {
+            const at = Math.round(serverNow());
+            void realtimeClientRef.current?.sendCommand('receipt.update', {
+              messageId: zoneId,
+              subject: 'zone',
+              deliveredAt: at,
+              readAt: at,
+              ackedAt: at,
+            });
+          }}
+        />
+        {layoutMode === 'phone' ? (
+          <header className="mobile-status-bar">
+            <IncidentStatusBar
+              incident={incident}
+              serverTime={serverTime}
+              compact
+              selfParticipantId={selfParticipant?.id}
+            />
+            <div className="mobile-status-actions">
+              {canManageInvites && (
+                <button
+                  type="button"
+                  className="mobile-invite-button"
+                  onClick={() => setInviteSheetOpen(true)}
+                >
+                  Invite
+                </button>
+              )}
+              {isCurrentOwner && (
+                <>
+                  <button
+                    type="button"
+                    className="mobile-invite-button"
+                    onClick={() => setHandoverDialogOpen(true)}
+                  >
+                    Hand over
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-invite-button"
+                    onClick={() => {
+                      setCommandError(null);
+                      setEndDialogOpen(true);
+                    }}
+                  >
+                    End
+                  </button>
+                </>
+              )}
+              {isOperator && (
+                <button
+                  type="button"
+                  className="mobile-invite-button"
+                  onClick={() => setInviteSheetOpen(true)}
+                >
+                  <Icon name="people" size={16} /> Invite
+                </button>
+              )}
+              <ThemeToggle />
+              <FreshnessBadge state={connectionFreshness[connectionState]} compact />
+            </div>
+          </header>
+        ) : (
+          <header className="workspace-header">
+            <Link className="brand-lockup workspace-brand" to="/">
+              <span className="brand-mark">
+                <Icon name="radio" size={19} />
+              </span>
+              <span>
+                FIELD<span className="brand-divider">/</span>LINK
+              </span>
+            </Link>
+            <div className="workspace-incident-title">
+              <IncidentStatusBar
+                incident={incident}
+                serverTime={serverTime}
+                selfParticipantId={selfParticipant?.id}
               />
-            </label>
-            {commandError && <p className="command-dialog-error">{commandError}</p>}
-            <div className="command-dialog-actions">
+              <span className="incident-id">{incident.id.slice(0, 8).toUpperCase()}</span>
+            </div>
+            <div className="header-controls">
+              <button type="button" className="header-control" onClick={() => setAlertOpen(true)}>
+                <Icon name="alert" size={16} /> Alert
+              </button>
+              {isCurrentOwner && (
+                <>
+                  <button
+                    type="button"
+                    className="header-control"
+                    onClick={() => {
+                      setCommandError(null);
+                      setHandoverDialogOpen(true);
+                    }}
+                  >
+                    <Icon name="people" size={16} /> Hand over command
+                  </button>
+                  <button
+                    type="button"
+                    className="header-control command-end-button"
+                    onClick={() => {
+                      setCommandError(null);
+                      setEndDialogOpen(true);
+                    }}
+                  >
+                    End incident
+                  </button>
+                </>
+              )}
+              {canManageInvites && (
+                <button
+                  type="button"
+                  className="header-control"
+                  onClick={() => setInviteSheetOpen(true)}
+                >
+                  <Icon name="people" size={16} /> Invite people
+                </button>
+              )}
+              {isOperator && (
+                <Link className="header-control" to={`/review/${incidentId}`}>
+                  <Icon name="activity" size={16} /> Review
+                </Link>
+              )}
+              <ThemeToggle />
+            </div>
+          </header>
+        )}
+
+        {!isOperator && handoverQuery.data?.handover && (
+          <section className="handover-offer-banner" role="status">
+            <div>
+              <strong>Command handover awaiting your acceptance</strong>
+              <span>From {handoverQuery.data.handover.fromDisplayName}</span>
+              <p>{handoverQuery.data.handover.note}</p>
+            </div>
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={commandBusy}
+              onClick={() => void acceptPendingHandover()}
+            >
+              {commandBusy ? 'Accepting…' : 'Accept command'}
+            </button>
+          </section>
+        )}
+
+        <div className="workspace-body">
+          <aside className="workspace-panel left-panel" aria-label="Incident people and drones">
+            <div className="left-panel-tabs" role="tablist" aria-label="People and drones">
               <button
                 type="button"
-                className="button button-outline"
-                onClick={() => setEndDialogOpen(false)}
+                role="tab"
+                className={leftTab === 'People' ? 'active' : ''}
+                aria-selected={leftTab === 'People'}
+                onClick={() => setLeftTab('People')}
               >
-                Cancel
+                People
               </button>
               <button
-                type="submit"
-                className="button button-danger"
-                disabled={endConfirmation !== 'END' || commandBusy}
+                type="button"
+                role="tab"
+                className={leftTab === 'Drones' ? 'active' : ''}
+                aria-selected={leftTab === 'Drones'}
+                onClick={() => setLeftTab('Drones')}
               >
-                {commandBusy ? 'Closing…' : 'End incident'}
+                Drones
               </button>
             </div>
-          </form>
-        </div>
-      )}
-      {handoverDialogOpen && (
-        <div className="command-dialog-backdrop">
-          <form
-            className="command-dialog"
-            aria-labelledby="handover-title"
-            onSubmit={(event) => void submitHandover(event)}
-          >
-            <p className="eyebrow">SHIFT CHANGE</p>
-            <h2 id="handover-title">Hand over command</h2>
-            <p>The recipient must accept before ownership transfers.</p>
-            <label>
-              Choose the next commander
-              <select
-                required
-                value={handoverTarget}
-                onChange={(event) => setHandoverTarget(event.target.value)}
-              >
-                <option value="">Select a person</option>
-                {(stateQuery.data?.participants ?? [])
-                  .filter(
-                    (participant) =>
-                      participant.id !== incident.ownerParticipantId && participant.leftAt === null,
-                  )
-                  .map((participant) => (
-                    <option key={participant.id} value={participant.id}>
-                      {participant.displayName} · {participant.organization}
-                    </option>
-                  ))}
-                <option value="__new_commander__">Invite a new day commander</option>
-              </select>
-            </label>
-            <label>
-              Handover note
-              <textarea
-                required
-                value={handoverNote}
-                onChange={(event) => setHandoverNote(event.target.value)}
+            <div className="left-panel-body">
+              {leftTab === 'People' ? (
+                <PeopleRoster
+                  incidentId={incidentId}
+                  incidentLocation={incident.location}
+                  participants={stateQuery.data?.participants}
+                  teams={stateQuery.data?.teams}
+                  sessionToken={incidentSessionToken}
+                />
+              ) : (
+                <DronesPanel
+                  drones={dronesQuery.data?.drones ?? []}
+                  incidentId={incidentId}
+                  sessionToken={incidentSessionToken}
+                  siteId={incident.siteId}
+                  viewerParticipantId={selfParticipant?.id}
+                  layout="desktop"
+                  canManageDrones={isCurrentOwner || isOperator}
+                  onRequestStill={requestDroneStill}
+                  focusRequest={droneFocus}
+                  incidentLocation={incident.location}
+                  onDetailChange={handleDroneDetail}
+                  onMarkPlace={markPlace}
+                  onShareView={(input) => void shareLiveView(input)}
+                  onSendToParamedics={sendDetectionToParamedics}
+                />
+              )}
+            </div>
+            <div className="left-panel-bottom">
+              <span className="privacy-lock">
+                <Icon name="shield" size={14} /> Incident-only access
+              </span>
+              {isOperator && (
+                <button className="text-button" type="button" onClick={() => setAlertOpen(true)}>
+                  Preview urgent alert
+                </button>
+              )}
+              {(isCurrentOwner || isOperator) && (
+                <button
+                  className="text-button"
+                  type="button"
+                  aria-expanded={debugStatsOpen}
+                  onClick={() => setDebugStatsOpen((open) => !open)}
+                >
+                  Network debug
+                </button>
+              )}
+            </div>
+            {(isCurrentOwner || isOperator) && debugStatsOpen && (
+              <RealtimeDebugPanel incidentId={incidentId} sessionToken={incidentSessionToken} />
+            )}
+          </aside>
+
+          <section className="map-panel" aria-label="Live incident map">
+            <Suspense
+              fallback={
+                <div className="map-loading">
+                  <Icon name="radio" size={20} />
+                  <span>Loading map view…</span>
+                </div>
+              }
+            >
+              <IncidentMap
+                siteId={incident.siteId}
+                incidentId={incident.id}
+                sessionToken={incidentSessionToken}
+                location={incident.location}
+                onMapVisible={markMapVisible}
+                viewerRole={selfParticipant?.role}
+                viewerParticipantId={selfParticipant?.id}
+                teams={(stateQuery.data?.teams ?? []).map((team) => team.name)}
+                participantNames={Object.fromEntries(
+                  (stateQuery.data?.participants ?? []).map((participant) => [
+                    participant.id,
+                    participant.displayName,
+                  ]),
+                )}
+                onSubmitAnnotation={async (draft) => {
+                  if (!incidentSessionToken) {
+                    return { ok: false as const, message: 'Join the incident to draw on the map.' };
+                  }
+                  try {
+                    const created = await createAnnotation(
+                      incident.id,
+                      incidentSessionToken,
+                      draft,
+                    );
+                    addToast(
+                      `${created.annotation.callsign ?? ''} ${created.annotation.label} added to the map.`.trim(),
+                      'success',
+                    );
+                    return { ok: true as const };
+                  } catch (error) {
+                    const overlap =
+                      error instanceof ApiError &&
+                      typeof error.body === 'object' &&
+                      error.body !== null &&
+                      'overlap' in error.body
+                        ? (error.body as { overlap: { overlap: number[][][][] } }).overlap.overlap
+                        : undefined;
+                    return {
+                      ok: false as const,
+                      message:
+                        error instanceof Error ? error.message : 'Could not save to the map.',
+                      ...(overlap ? { overlap } : {}),
+                    };
+                  }
+                }}
+                onSetWind={async (wind) => {
+                  if (!incidentSessionToken) return 'Join the incident first.';
+                  try {
+                    await setIncidentWind(incident.id, incidentSessionToken, wind);
+                    return null;
+                  } catch (error) {
+                    return error instanceof Error ? error.message : 'Could not set the wind.';
+                  }
+                }}
+                onDiscussAnnotation={({ callsign, label }) => {
+                  setMessagePrefill({
+                    text: callsign ? `#${callsign} ` : `${label}: `,
+                    token: Date.now(),
+                  });
+                  setActiveTab('Messages');
+                  setSheetLevel(2);
+                }}
+                people={buildMapPeople(
+                  stateQuery.data?.participants,
+                  realtimeParticipants,
+                  presenceMeta,
+                )}
+                viewerPosition={
+                  selfParticipant
+                    ? (realtimeParticipants[selfParticipant.id]?.position ?? null)
+                    : null
+                }
+                onMessagePerson={(participantId) => {
+                  const target = realtimeParticipants[participantId];
+                  setMessagePrefill({
+                    text: `@${target?.displayName ?? 'responder'} `,
+                    token: Date.now(),
+                  });
+                  setActiveTab('Messages');
+                  setSheetLevel(2);
+                }}
+                onOpenLiveView={setViewingShareId}
+                onRequestLiveView={(participantId) => {
+                  const target = realtimeParticipants[participantId];
+                  void realtimeClientRef.current?.sendCommand('live_share.request', {
+                    participantId,
+                  });
+                  addToast(
+                    `Asked ${target?.displayName ?? 'them'} to show you their camera.`,
+                    'success',
+                  );
+                }}
+                onAskDroneWatch={(participantId) => {
+                  const target = realtimeParticipants[participantId];
+                  void realtimeClientRef.current?.sendCommand('drone_request.submit', {
+                    kind: 'follow',
+                    target: { participantId },
+                    note: `Watch over ${target?.displayName ?? 'this responder'}`,
+                  });
+                  addToast(
+                    `Asked the drone team to watch over ${target?.displayName ?? 'them'}.`,
+                    'success',
+                  );
+                }}
+                dronePositions={Object.values(realtimeDrones).flatMap((drone) => {
+                  if (!drone.attached || !drone.position) return [];
+                  const linked = drone.status !== 'disconnected' && drone.status !== 'offline';
+                  return [
+                    {
+                      id: drone.id,
+                      name: drone.name,
+                      lat: drone.position.lat,
+                      lng: drone.position.lng,
+                      headingDeg: drone.position.headingDeg ?? drone.camera?.headingDeg ?? 0,
+                      altM: drone.camera?.altM,
+                      capturedAt: drone.position.capturedAt,
+                      receivedAt: drone.position.receivedAt,
+                      cameraCapturedAt: drone.camera?.capturedAt,
+                      cameraReceivedAt: drone.camera?.receivedAt,
+                      sourceConnected: linked,
+                      isLastKnown: !linked,
+                      color: droneColor(drone.id),
+                      trail: droneTrails[drone.id],
+                      footprint: footprintForMap(drone),
+                    },
+                  ];
+                })}
+                onSelectDrone={openDroneFromMap}
+                onSendToParamedics={sendDetectionToParamedics}
+                onMarkPlace={markPlace}
+                onSharePoint={sharePoint}
+                onAskDroneLook={askDroneToLook}
+                onManualPosition={(position) => {
+                  positionSharing.setManual(position);
+                  setManualPlacementEnabled(false);
+                  addToast('Your position is set by hand.', 'success');
+                }}
               />
-            </label>
-            {handoverInvite && (
-              <div className="handover-invite-result">
-                <strong>Single-use day commander invite</strong>
-                <p>{handoverInvite.url}</p>
-                <p>Radio code: {handoverInvite.code}</p>
+            </Suspense>
+            {!isOperator && mapVisible && coachStep !== null && (
+              <section className="map-coach-card" role="dialog" aria-label="Quick map guide">
+                <p className="eyebrow">QUICK GUIDE · {coachStep + 1} OF 3</p>
+                <h2>{coachSteps[coachStep].title}</h2>
+                <p>{coachSteps[coachStep].detail}</p>
+                <div className="map-coach-actions">
+                  <button type="button" className="text-button" onClick={finishCoach}>
+                    Skip
+                  </button>
+                  <button type="button" className="button button-primary" onClick={nextCoachStep}>
+                    {coachStep === 2 ? 'Done' : 'Next'}
+                  </button>
+                </div>
+              </section>
+            )}
+            {!isOperator && mapVisible && coachStep === null && locationPromptVisible && (
+              <section className="map-location-prompt" aria-label="Location sharing">
+                <p>Share your location so the team and drone pilot know where you are.</p>
+                <div>
+                  <button type="button" className="button button-primary" onClick={requestLocation}>
+                    Share location
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => dismissLocationPrompt('later')}
+                  >
+                    Not now
+                  </button>
+                </div>
+              </section>
+            )}
+            {!isOperator && mapVisible && (
+              <div className="manual-location-control">
+                <LocationSharingCard
+                  status={positionSharing.status}
+                  isRemote={selfRole === 'remote'}
+                  onShareGps={() => {
+                    dismissLocationPrompt('shared');
+                    positionSharing.shareGps();
+                  }}
+                  onStop={positionSharing.stop}
+                  onPlaceManually={() => setManualPlacementEnabled((enabled) => !enabled)}
+                />
+                {manualPlacementEnabled && (
+                  <span className="manual-location-hint">
+                    Long-press (or right-click) the map and choose “I am here”.
+                  </span>
+                )}
               </div>
             )}
-            {commandError && <p className="command-dialog-error">{commandError}</p>}
-            <div className="command-dialog-actions">
+            <div className="map-toolbar">
               <button
+                className="map-tool-button"
                 type="button"
-                className="button button-outline"
-                onClick={() => setHandoverDialogOpen(false)}
+                aria-label="Center map"
+                onClick={() => addToast('Map centering is a preview control.', 'info')}
               >
-                Close
+                <Icon name="target" size={17} />
               </button>
               <button
-                type="submit"
-                className="button button-primary"
-                disabled={!handoverTarget || commandBusy}
+                className="map-tool-button"
+                type="button"
+                aria-label="Map layers"
+                onClick={() => addToast('Map layer controls are a preview.', 'info')}
               >
-                {commandBusy ? 'Sending…' : 'Send handover'}
+                <Icon name="layers" size={17} />
               </button>
             </div>
-          </form>
+            <div className="map-legend">
+              <span>
+                <i className="legend-team" /> Team
+              </span>
+              <span>
+                <i className="legend-aircraft" /> Aircraft
+              </span>
+              <span>
+                <i className="legend-boundary" /> Search area
+              </span>
+            </div>
+            <div className="map-live-chip">
+              <FreshnessBadge state={connectionFreshness[connectionState]} compact />
+              <span>{viewerOffline ? 'Offline — last known map' : 'Map data current'}</span>
+            </div>
+          </section>
+
+          <aside
+            className="workspace-panel right-panel"
+            aria-label="Incident messages and timeline"
+          >
+            <MessagesPanel
+              canSendUrgent={canManageInvites}
+              onSendMessage={sendQuickMessage}
+              viewerParticipantId={selfParticipant?.id}
+              prefill={messagePrefill}
+            />
+            <PanelDivider />
+            {!phoneWidth && (
+              <FeedPanel
+                handoverAnnouncement={handoverAnnouncement}
+                incidentId={incidentId}
+                sessionToken={incidentSessionToken}
+                {...(incident.siteId ? { siteId: incident.siteId } : {})}
+                {...(selfParticipant?.id ? { viewerParticipantId: selfParticipant.id } : {})}
+                onOpenLive={setViewingShareId}
+                getClient={getRealtimeClient}
+              />
+            )}
+            <button
+              type="button"
+              className="urgent-preview-button"
+              onClick={() => setAlertOpen(true)}
+            >
+              <Icon name="alert" size={16} /> Preview urgent message
+            </button>
+          </aside>
         </div>
-      )}
-      {inviteSheetOpen && canManageInvites && (
-        <Suspense fallback={<div className="invite-sheet-loading">Loading invite tools…</div>}>
-          <InvitePeopleSheet
-            incidentId={incidentId}
-            incidentTitle={incident.title}
-            sessionToken={inviteSessionToken}
-            onClose={() => setInviteSheetOpen(false)}
+
+        {layoutMode === 'phone' && (
+          <>
+            <section
+              className={`bottom-sheet ${droneDetailOpen && activeTab === 'Drones' ? 'sheet-level-detail' : `sheet-level-${sheetLevel}`}`}
+              aria-label={`${activeTab} panel`}
+            >
+              <button
+                className="sheet-handle"
+                type="button"
+                aria-label="Change panel height"
+                onClick={() => setSheetLevel((current) => (current + 1) % 3)}
+              >
+                <span />
+              </button>
+              {selfParticipant?.role === 'field' && (
+                <FieldStatusBar onStatus={sendFieldStatus} onMayday={() => void sendMayday()} />
+              )}
+              <div className="sheet-heading">
+                <div className="sheet-tabs" role="tablist" aria-label="Incident panels">
+                  {tabs.map((tab) => (
+                    <button
+                      className={`sheet-tab ${activeTab === tab.name ? 'active' : ''}`}
+                      key={tab.name}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === tab.name}
+                      onClick={() => {
+                        setActiveTab(tab.name);
+                        if (tab.name !== 'Drones') setDroneDetailOpen(false);
+                      }}
+                    >
+                      <Icon name={tab.icon} size={16} />
+                      <span>{tab.name}</span>
+                      {tab.name === 'Feed' && <i className="tab-unread-dot" />}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="sheet-expand-button"
+                  aria-label="Snap panel to next height"
+                  onClick={() => setSheetLevel((current) => (current + 1) % 3)}
+                >
+                  <Icon name="chevron" size={17} />
+                </button>
+              </div>
+              <div className="sheet-content">
+                <MobileContent
+                  tab={activeTab}
+                  handoverAnnouncement={handoverAnnouncement}
+                  participants={stateQuery.data?.participants}
+                  teams={stateQuery.data?.teams}
+                  drones={dronesQuery.data?.drones ?? []}
+                  incidentId={incidentId}
+                  incidentLocation={incident.location}
+                  siteId={incident.siteId}
+                  viewerParticipantId={selfParticipant?.id}
+                  sessionToken={incidentSessionToken}
+                  canSendUrgent={canManageInvites}
+                  onSendMessage={sendQuickMessage}
+                  onRequestStill={requestDroneStill}
+                  focusRequest={droneFocus}
+                  onDroneDetailChange={handleDroneDetail}
+                  onMarkPlace={markPlace}
+                  onShareView={(input) => void shareLiveView(input)}
+                  onSendToParamedics={sendDetectionToParamedics}
+                  messagePrefill={messagePrefill}
+                  onOpenLive={setViewingShareId}
+                  getClient={getRealtimeClient}
+                />
+              </div>
+            </section>
+            <PhotoUploadsTray
+              jobs={photoJobs}
+              onDismiss={(clientId) => uploader.dismiss(clientId)}
+            />
+            {photoOpen && (
+              <PhotoComposer
+                incidentId={incidentId}
+                {...(incident.siteId ? { siteId: incident.siteId } : {})}
+                sessionToken={incidentSessionToken}
+                {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+                teams={photoTeams}
+                uploader={uploader}
+                onClose={() => setPhotoOpen(false)}
+              />
+            )}
+            <div className="share-fab-wrap">
+              {shareOpen && <ActionMenu onAction={handleShareAction} />}
+              <button
+                type="button"
+                className={`share-fab ${shareOpen ? 'share-fab-open' : ''}`}
+                onClick={toggleShareMenu}
+                aria-expanded={shareOpen}
+              >
+                <Icon name={shareOpen ? 'close' : 'share'} size={19} />
+                <span>{shareOpen ? 'Close' : 'Share'}</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {layoutMode !== 'phone' && (
+          <div className="tablet-status-strip">
+            <span>
+              <span className="live-dot" /> LIVE INCIDENT
+            </span>
+            <FreshnessBadge state={connectionFreshness[connectionState]} compact />
+            <span>{viewerOffline ? 'Offline mode' : 'Last synced just now'}</span>
+          </div>
+        )}
+
+        {alertOpen && (
+          <FullScreenAlert incidentTitle={incident.title} onClose={() => setAlertOpen(false)} />
+        )}
+        <UrgentTakeover
+          {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+          incidentTitle={incident.title}
+          onSeen={(message) => {
+            const at = Math.round(serverNow());
+            void realtimeClientRef.current?.sendCommand('receipt.update', {
+              messageId: message.id,
+              deliveredAt: at,
+              readAt: at,
+            });
+          }}
+          onAcknowledge={(message) => {
+            const at = Math.round(serverNow());
+            void realtimeClientRef.current?.sendCommand('receipt.update', {
+              messageId: message.id,
+              deliveredAt: at,
+              readAt: at,
+              ackedAt: at,
+            });
+          }}
+        />
+        {canManageInvites && (
+          <UrgentDeliveryPanel
+            {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+            onResend={(messageId, participantIds) => {
+              void realtimeClientRef.current?.sendCommand('message.resend', {
+                messageId,
+                ...(participantIds ? { participantIds } : {}),
+              });
+            }}
           />
-        </Suspense>
-      )}
-    </main>
+        )}
+        {endDialogOpen && (
+          <div className="command-dialog-backdrop">
+            <form
+              className="command-dialog"
+              aria-labelledby="end-incident-title"
+              onSubmit={(event) => void submitEndIncident(event)}
+            >
+              <p className="eyebrow">CLOSE INCIDENT</p>
+              <h2 id="end-incident-title">End this incident?</h2>
+              <p>
+                Everyone will be removed, all sessions and invites revoked, and participant access
+                closed. The operator review remains available.
+              </p>
+              <label>
+                Type END to confirm
+                <input
+                  autoFocus
+                  autoComplete="off"
+                  value={endConfirmation}
+                  onChange={(event) => setEndConfirmation(event.target.value)}
+                />
+              </label>
+              {commandError && <p className="command-dialog-error">{commandError}</p>}
+              <div className="command-dialog-actions">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => setEndDialogOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="button button-danger"
+                  disabled={endConfirmation !== 'END' || commandBusy}
+                >
+                  {commandBusy ? 'Closing…' : 'End incident'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+        {handoverDialogOpen && (
+          <div className="command-dialog-backdrop">
+            <form
+              className="command-dialog"
+              aria-labelledby="handover-title"
+              onSubmit={(event) => void submitHandover(event)}
+            >
+              <p className="eyebrow">SHIFT CHANGE</p>
+              <h2 id="handover-title">Hand over command</h2>
+              <p>The recipient must accept before ownership transfers.</p>
+              <label>
+                Choose the next commander
+                <select
+                  required
+                  value={handoverTarget}
+                  onChange={(event) => setHandoverTarget(event.target.value)}
+                >
+                  <option value="">Select a person</option>
+                  {(stateQuery.data?.participants ?? [])
+                    .filter(
+                      (participant) =>
+                        participant.id !== incident.ownerParticipantId &&
+                        participant.leftAt === null,
+                    )
+                    .map((participant) => (
+                      <option key={participant.id} value={participant.id}>
+                        {participant.displayName} · {participant.organization}
+                      </option>
+                    ))}
+                  <option value="__new_commander__">Invite a new day commander</option>
+                </select>
+              </label>
+              <label>
+                Handover note
+                <textarea
+                  required
+                  value={handoverNote}
+                  onChange={(event) => setHandoverNote(event.target.value)}
+                />
+              </label>
+              {handoverInvite && (
+                <div className="handover-invite-result">
+                  <strong>Single-use day commander invite</strong>
+                  <p>{handoverInvite.url}</p>
+                  <p>Radio code: {handoverInvite.code}</p>
+                </div>
+              )}
+              {commandError && <p className="command-dialog-error">{commandError}</p>}
+              <div className="command-dialog-actions">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => setHandoverDialogOpen(false)}
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="button button-primary"
+                  disabled={!handoverTarget || commandBusy}
+                >
+                  {commandBusy ? 'Sending…' : 'Send handover'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+        {inviteSheetOpen && canManageInvites && (
+          <Suspense fallback={<div className="invite-sheet-loading">Loading invite tools…</div>}>
+            <InvitePeopleSheet
+              incidentId={incidentId}
+              incidentTitle={incident.title}
+              sessionToken={inviteSessionToken}
+              onClose={() => setInviteSheetOpen(false)}
+            />
+          </Suspense>
+        )}
+      </main>
     </MessagingContext.Provider>
   );
 }

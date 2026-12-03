@@ -221,6 +221,8 @@ export default function IncidentMap(props: IncidentMapProps) {
       mapRef.current?.flyTo(focus.lng, focus.lat, focus.zoom);
       const canvas = canvasRef.current;
       if (canvas) {
+        canvas.dataset.focusLat = focus.lat.toFixed(6);
+        canvas.dataset.focusLng = focus.lng.toFixed(6);
         if (focus.annotationId) canvas.dataset.focusedAnnotation = focus.annotationId;
         else delete canvas.dataset.focusedAnnotation;
       }

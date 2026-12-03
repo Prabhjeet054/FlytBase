@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import {
   deviceKindSchema,
+  FEED_EVENT_TYPES,
   eventVisibleTo,
   incidentTypeSchema,
   latLngSchema,
@@ -1600,6 +1601,27 @@ export function registerApiRoutes(
         return reply.code(401).send({ message: 'Incident session required.' });
       }
       const viewer = request.incidentSession.participant.id;
+      const query = request.query as { feed?: string; before?: string; limit?: string };
+      if (query.feed !== undefined) {
+        // A page of feed history, newest first, before `before` (exclusive).
+        const before = query.before !== undefined ? Number(query.before) : undefined;
+        const limit = Math.min(200, Math.max(1, Number(query.limit ?? 100) || 100));
+        if (before !== undefined && (!Number.isInteger(before) || before < 1)) {
+          return reply.code(400).send({ message: 'before must be a seq.' });
+        }
+        const page = await eventStore.list(request.params.id, {
+          limit,
+          newestFirst: true,
+          types: [...FEED_EVENT_TYPES],
+          ...(before !== undefined ? { beforeSeq: before } : {}),
+        });
+        const oldest = page.at(-1)?.seq;
+        return {
+          events: page.filter((event) => eventVisibleTo(event, viewer)).reverse(),
+          nextBefore: page.length === limit && oldest !== undefined && oldest > 1 ? oldest : null,
+          serverTime: Date.now(),
+        };
+      }
       const events = (await eventStore.list(request.params.id, { limit: 1000 })).filter((event) =>
         eventVisibleTo(event, viewer),
       );

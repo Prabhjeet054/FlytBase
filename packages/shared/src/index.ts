@@ -165,6 +165,16 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  FEED_EVENT_TYPES,
+  FEED_FILTERS,
+  FEED_FILTER_LABELS,
+  annotationCentre,
+  buildFeed,
+  feedItemFor,
+  filterFeed,
+} from './feed/feedItems.js';
+export type { FeedFilter, FeedItem, FeedKind } from './feed/feedItems.js';
+export {
   NO_SIGNAL_AFTER_MS,
   URGENT_ESCALATE_AFTER_MS,
   URGENT_MAX_CHARS,

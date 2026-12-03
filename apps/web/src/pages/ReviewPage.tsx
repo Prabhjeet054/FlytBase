@@ -1,4 +1,6 @@
+import { buildFeed, buildState } from '@lir/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getIncidentReview } from '../api';
 import { Icon } from '../components/Icon';
@@ -26,6 +28,11 @@ export default function ReviewPage() {
     enabled: Boolean(incidentId),
     retry: false,
   });
+  // The same derivation as the live feed: replay events through the shared reducer.
+  const feed = useMemo(() => {
+    const events = reviewQuery.data?.events ?? [];
+    return buildFeed(events, buildState(events));
+  }, [reviewQuery.data]);
 
   if (reviewQuery.isPending) {
     return <main className="incident-loading">Loading incident review…</main>;
@@ -112,6 +119,28 @@ export default function ReviewPage() {
             <strong>{String(events.length).padStart(2, '0')}</strong>
             <small>Verified event log</small>
           </article>
+        </div>
+        <div className="review-feed" data-review-feed>
+          <div className="timeline-heading">
+            <span>INCIDENT FEED</span>
+            <span>{feed.length} ITEMS</span>
+          </div>
+          {feed.map((entry) => (
+            <article className="review-event" data-review-feed-item={entry.kind} key={entry.id}>
+              <time>
+                {new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </time>
+              <span className="review-event-dot" />
+              <div>
+                <h2>{entry.title}</h2>
+                <p className="review-event-author">
+                  {entry.actorName}
+                  {entry.actorOrg ? ` · ${entry.actorOrg}` : ''}
+                </p>
+                {entry.detail && <p>{entry.detail}</p>}
+              </div>
+            </article>
+          ))}
         </div>
         <div className="review-timeline">
           <div className="timeline-heading">
