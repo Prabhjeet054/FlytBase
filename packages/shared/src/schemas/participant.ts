@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { deviceKindSchema, timestampMsSchema, uuidSchema } from './primitives.js';
 
+export const phoneNumberSchema = z
+  .string()
+  .trim()
+  .regex(/^\+?[0-9][0-9 ()-]{4,23}$/, 'Enter a phone number.');
+
 export const participantRoleSchema = z.enum([
   'owner',
   'commander',
@@ -21,6 +26,8 @@ export const participantSchema = z.object({
   leftAt: timestampMsSchema.optional(),
   deviceKind: deviceKindSchema,
   lastSeenAt: timestampMsSchema,
+  /** Optional, given at join so command can call when an order is not acknowledged. */
+  phone: phoneNumberSchema.optional(),
 });
 
 export type ParticipantRole = z.infer<typeof participantRoleSchema>;

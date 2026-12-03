@@ -1,4 +1,6 @@
 import {
+  URGENT_MAX_CHARS,
+  URGENT_TEMPLATES,
   callsignRefs,
   groupId,
   type Audience,
@@ -438,7 +440,7 @@ export function MessagingPanel({
     .sort((left, right) => left.createdAt - right.createdAt);
   const current = conversations.find((item) => item.key === conversation);
   const audience = pickedAudience ?? current?.audience ?? audienceForKey(conversation, messages);
-  const max = urgent ? 2_000 : NORMAL_MESSAGE_MAX;
+  const max = urgent && canSendUrgent ? URGENT_MAX_CHARS : NORMAL_MESSAGE_MAX;
   const hashQuery = /(^|\s)#([A-Z]?-?\d{0,4})$/i.exec(draft)?.[2];
   const suggestions =
     hashQuery !== undefined
@@ -632,6 +634,15 @@ export function MessagingPanel({
               onClick={() => setDraft((text) => text.replace(/#[A-Z]?-?\d{0,4}$/i, `#${annotation.callsign} `))}
             >
               #{annotation.callsign} {annotation.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {canSendUrgent && urgent && (
+        <div className="urgent-templates" role="group" aria-label="Urgent order templates">
+          {URGENT_TEMPLATES.map((template) => (
+            <button key={template} type="button" className="filter-chip urgent-template" onClick={() => setDraft(template)}>
+              {template}
             </button>
           ))}
         </div>

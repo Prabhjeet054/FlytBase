@@ -361,6 +361,8 @@ export class PhotoUploads {
         },
         clientId: messageId,
         createdAt: now,
+        recipients: [...recipients].sort(),
+        audienceLabel: 'Command',
       });
     }
     return { recipients: recipients.length };

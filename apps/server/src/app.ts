@@ -3,7 +3,7 @@ import helmet from '@fastify/helmet';
 import { type PrismaClient } from '@prisma/client';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Server } from 'socket.io';
-import type { IncidentEvent } from '@lir/shared';
+import { pendingUrgentFor, type IncidentEvent } from '@lir/shared';
 import { z } from 'zod';
 import { registerAnnotationRoutes } from './annotations/annotationRoutes.js';
 import { registerPhotoRoutes } from './media/photoUploads.js';
@@ -18,6 +18,7 @@ import { IncidentProjectionManager } from './realtime/projections.js';
 import { droneStreamRoom } from './realtime/rooms.js';
 import { PrioritySendScheduler } from './realtime/scheduler.js';
 import { FrameArchive } from './csi/frameArchive.js';
+import { UrgentEscalator } from './messaging/urgentEscalator.js';
 import { PhoneLiveShares } from './liveShare/phoneLive.js';
 
 export type AppOptions = {
@@ -127,6 +128,16 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
     archive: new FrameArchive(config.UPLOAD_DIR, prisma, eventStore),
   });
 
+  const urgentEscalator = new UrgentEscalator({
+    eventStore,
+    projections,
+    pushUrgent: (participantId, message) => {
+      for (const socketId of participantSockets.get(participantId) ?? []) {
+        io.sockets.sockets.get(socketId)?.emit('urgent.pending', { messages: [message], escalated: true });
+      }
+    },
+  });
+
   app.get('/health', async (_request, reply) => {
     try {
       await prisma.$queryRaw`SELECT 1`;
@@ -223,6 +234,11 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
         socket.disconnect(true);
         return;
       }
+      // Urgent orders still to acknowledge reach a (re)connecting device first,
+      // ahead of the presence event, the hello reply and any backlog.
+      const current = await projections.getOrLoad(incidentId);
+      const urgent = pendingUrgentFor(current, participantId);
+      if (urgent.length > 0) socket.emit('urgent.pending', { messages: urgent });
       const now = Date.now();
       const updated = await prisma.participant.updateMany({
         where: { id: participantId, incidentId, leftAt: null },
@@ -442,6 +458,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
 
   const publishIncidentEvent = (event: IncidentEvent) => {
     projections.applyAppendedEvent(event);
+    urgentEscalator.handleEvent(event);
     if (event.type === 'ownership.transferred') {
       for (const socket of io.sockets.sockets.values()) {
         if (socket.data.incidentId !== event.incidentId) continue;
@@ -485,6 +502,7 @@ export async function buildApp(options: AppOptions): Promise<BuiltApp> {
   app.addHook('onClose', async () => {
     closing = true;
     phoneLive.close();
+    urgentEscalator.close();
     for (const timer of disconnectTimers.values()) clearTimeout(timer);
     disconnectTimers.clear();
     scheduler.close();

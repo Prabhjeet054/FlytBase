@@ -342,6 +342,7 @@ export function joinIncident(
     role: 'field' | 'remote';
     team?: string;
     deviceKind: 'phone' | 'tablet' | 'desktop';
+    phone?: string;
   },
   existingSessionToken?: string | null,
 ) {

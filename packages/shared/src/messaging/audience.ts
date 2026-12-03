@@ -99,20 +99,24 @@ export function eventVisibleTo(event: IncidentEvent, participantId: string | und
     return !visibleTo || (participantId !== undefined && visibleTo.includes(participantId));
   }
   if (event.type !== 'message.sent') return true;
-  const message = event.payload;
+  return privateMessageVisible(event.payload, participantId);
+}
+
+/** Recorded recipients; for an older direct message without a list, the people it names. */
+function deliveredTo(message: Message): readonly string[] {
+  if (message.recipients) return message.recipients;
+  return message.audience.type === 'direct' ? message.audience.participantIds : [];
+}
+
+function privateMessageVisible(message: Message, participantId: string | undefined): boolean {
   if (message.audience.type === 'all') return true;
   if (!participantId) return false;
-  return message.from === participantId || (message.recipients?.includes(participantId) ?? false);
+  return message.from === participantId || deliveredTo(message).includes(participantId);
 }
 
 /** A copy of the state with other people's private messages (and their receipts) removed. */
 export function redactStateFor(state: IncidentState, participantId: string | undefined): IncidentState {
-  const hidden = Object.values(state.messages).filter(
-    (message) =>
-      message.audience.type !== 'all' &&
-      (!participantId ||
-        (message.from !== participantId && !(message.recipients?.includes(participantId) ?? false))),
-  );
+  const hidden = Object.values(state.messages).filter((message) => !privateMessageVisible(message, participantId));
   if (hidden.length === 0) return state;
   const messages = { ...state.messages };
   const receipts = { ...state.receipts };

@@ -38,6 +38,7 @@ export function createInitialState(): IncidentState {
     liveShares: {},
     liveShareRequests: {},
     groups: {},
+    escalations: {},
     bookmarks: {},
     invites: {},
     handovers: [],
@@ -218,6 +219,7 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
         ...(p.leftAt !== undefined ? { leftAt: p.leftAt } : {}),
         lastSeenAt: p.lastSeenAt,
         presence: p.leftAt !== undefined ? 'disconnected' : 'connected',
+        ...(p.phone !== undefined ? { phone: p.phone } : {}),
       };
       if (p.team !== undefined && p.leftAt === undefined) {
         ensureTeamMember(draft, p.team, p.id);
@@ -508,6 +510,12 @@ function applyEvent(draft: Draft<IncidentState>, event: IncidentEvent): void {
         requestedAt,
         status: 'pending',
       };
+      break;
+    }
+
+    case 'message.escalated': {
+      const { messageId, participantIds, escalatedAt, by } = event.payload;
+      (draft.escalations[messageId] ??= []).push({ participantIds: [...participantIds], at: escalatedAt, by });
       break;
     }
 

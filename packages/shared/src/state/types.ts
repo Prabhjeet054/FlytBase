@@ -45,6 +45,7 @@ export interface ParticipantState {
   position?: EntityPosition;
   battery?: number;
   joinMs?: number;
+  phone?: string;
 }
 
 export interface TeamState {
@@ -132,6 +133,13 @@ export interface LiveShareState {
   stopReason?: 'stopped' | 'time_limit' | 'left' | 'disconnected' | 'low_battery';
 }
 
+export interface EscalationState {
+  participantIds: Uuid[];
+  at: TimestampMs;
+  /** 'auto' after 30 s, or the participant who pressed Resend. */
+  by: string;
+}
+
 export interface GroupState {
   groupId: Uuid;
   name: string;
@@ -191,6 +199,8 @@ export interface IncidentState {
   liveShares: Record<Uuid, LiveShareState>;
   liveShareRequests: Record<Uuid, LiveShareRequestState>;
   groups: Record<Uuid, GroupState>;
+  /** Escalations of urgent orders, by message id, oldest first. */
+  escalations: Record<Uuid, EscalationState[]>;
   bookmarks: Record<Uuid, BookmarkState>;
   invites: Record<Uuid, InviteState>;
   handovers: HandoverNoteState[];

@@ -93,3 +93,13 @@ Copy this block for each entry.
 - Background notifications use the Notification API only when permission was granted (asked on first tap), for urgent, direct and @mention messages.
 - "Send to Paramedics" targets `org:Paramedics`. Messages from the console operator (organisation "Cockpit" or role operator) carry a "Drone team" badge.
 - Not covered by e2e: attaching a drone-view snapshot to a message (the button and chip exist, but exercising it needs the shared drone simulator, whose specs run serially).
+
+## Prompt 37 — Urgent broadcasts that cannot be missed, with proof of delivery
+
+- **One receipt system.** Urgent orders, zone changes (prompt 30) and site warnings (prompt 35) all use `receipt.update` → `receipt.updated` (delivered / read = "Seen" / acked), keyed by subject id; the delivery panel reads the same receipts.
+- **Only command sends urgent orders** (owner or commander, enforced in `commands.ts`), max 80 characters, from four templates or custom. An urgent order to everyone also records `recipients` (everyone present at send time), so "Acknowledged 9/12" has a fixed denominator; people joining later still see it.
+- **Not delivered** reasons come from presence: disconnected → "Offline since 14:02:11"; still marked connected but no heartbeat for 15 s → "Offline since … (no signal — likely a dead spot)".
+- **Escalation is server-side** (`UrgentEscalator`): 30 s after the order, anyone who has not acknowledged gets a `message.escalated` event (by `auto`) and a fresh push; repeated every 30 s, at most 5 times. The sender's Resend uses the same event (`by` = their id) via `message.resend`. Timers are in memory: after a server restart, open orders are not re-escalated automatically (Resend still works). Accepted for now.
+- **Urgent first on reconnect.** Pending, unacknowledged urgent orders are pushed on a separate `urgent.pending` channel when a socket connects, before the presence event, the hello reply and any backlog. The client shows the takeover from that push at once, and the event stream catches up behind it. An e2e test checks the frame order.
+- **The takeover cannot be dismissed**: Escape is swallowed, Back re-pushes history, taps outside do nothing; only ACKNOWLEDGE. It vibrates and beeps every 2.4 s until acknowledged (Web Audio unlocked on the first tap after join), and starts again at once on escalation. Read-aloud is a button (speechSynthesis), not automatic.
+- **Phone number at join** is optional and kept only in the `participant.joined` event (not a database column), so it reaches state for the "Call" (`tel:`) link without a migration.

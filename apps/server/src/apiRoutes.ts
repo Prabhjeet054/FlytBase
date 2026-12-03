@@ -4,7 +4,13 @@ import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, resolve, sep } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
-import { deviceKindSchema, eventVisibleTo, incidentTypeSchema, latLngSchema } from '@lir/shared';
+import {
+  deviceKindSchema,
+  eventVisibleTo,
+  incidentTypeSchema,
+  latLngSchema,
+  phoneNumberSchema,
+} from '@lir/shared';
 import { z } from 'zod';
 import {
   extractIncidentSessionToken,
@@ -74,6 +80,7 @@ const joinBodySchema = z
     role: z.enum(['field', 'remote']),
     team: z.string().trim().min(1).max(80).optional(),
     deviceKind: deviceKindSchema.default('phone'),
+    phone: phoneNumberSchema.optional(),
   })
   .strict()
   .refine((input) => Boolean(input.token) !== Boolean(input.code));
@@ -1318,7 +1325,8 @@ export function registerApiRoutes(
         'participant.joined',
         { kind: 'participant', id: joined.participant.id },
         joined.participant.joinedAt,
-        joined.participant,
+        // The phone number lives only in the event log (for "Call"), not the row.
+        { ...joined.participant, ...(parsed.data.phone ? { phone: parsed.data.phone } : {}) },
       );
     }
     setIncidentSessionCookies(reply, joined.incident.id, joined.sessionToken);

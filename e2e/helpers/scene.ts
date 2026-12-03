@@ -102,6 +102,7 @@ export async function joinScene(
     device?: SceneDevice;
     geo?: { lat: number; lng: number };
     shareLocation?: boolean;
+    phone?: string;
   },
 ): Promise<Joined> {
   const context = await browser.newContext(descriptors[person.device ?? 'pixel-7']);
@@ -121,6 +122,7 @@ export async function joinScene(
     })
     .click();
   if (person.team) await page.locator('#responder-team').fill(person.team);
+  if (person.phone) await page.locator('#responder-phone').fill(person.phone);
   await page.getByRole('button', { name: 'Join incident' }).click();
   await page.waitForURL(/\/i\/[^/]+$/);
   await dismissCoach(page);

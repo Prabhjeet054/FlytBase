@@ -5,11 +5,14 @@ import {
 } from '../annotations/annotationCommand.js';
 import { randomUUID } from 'node:crypto';
 import {
+  URGENT_MAX_CHARS,
   audienceLabel,
+  isUrgentOrder,
   parseGroupId,
   parseMentions,
   resolveRecipients,
   socketCommandSchema,
+  unacknowledged,
   type IncidentEventType,
   type SocketCommand,
   type SocketCommandOf,
@@ -217,8 +220,24 @@ async function mapCommandToEvent(
           throw new CommandRejectedError('not_found', 'That group does not exist.');
         }
       }
-      // Membership is fixed now and recorded, so review knows exactly who it reached.
-      const recipients = resolveRecipients(state, audience, participantId);
+      if (command.payload.priority === 'urgent') {
+        const role = state.participants[participantId]?.role;
+        if (role !== 'owner' && role !== 'commander') {
+          throw new CommandRejectedError('forbidden', 'Only command can send urgent orders.');
+        }
+        if (command.payload.body.length > URGENT_MAX_CHARS) {
+          throw new CommandRejectedError('invalid', `Urgent orders are at most ${URGENT_MAX_CHARS} characters.`);
+        }
+      }
+      // Membership is fixed now and recorded, so review knows exactly who it
+      // reached; an urgent order to everyone records who it must reach too.
+      const recipients =
+        audience.type === 'all' && command.payload.priority === 'urgent'
+          ? Object.values(state.participants)
+              .filter((participant) => participant.id !== participantId && participant.leftAt === undefined)
+              .map((participant) => participant.id)
+              .sort()
+          : resolveRecipients(state, audience, participantId);
       const mentions = parseMentions(command.payload.body, state.participants).filter(
         (id) => id !== participantId && (!recipients || recipients.includes(id)),
       );
@@ -235,6 +254,29 @@ async function mapCommandToEvent(
           audienceLabel: audienceLabel(state, audience),
           ...(mentions.length ? { mentions } : {}),
         },
+      };
+    }
+
+    case 'message.resend': {
+      const state = await deps.projections.getOrLoad(incidentId);
+      const message = state.messages[command.payload.messageId];
+      if (!message || !isUrgentOrder(message)) {
+        throw new CommandRejectedError('not_found', 'That urgent order does not exist.');
+      }
+      const role = state.participants[participantId]?.role;
+      if (message.from !== participantId && role !== 'owner' && role !== 'commander') {
+        throw new CommandRejectedError('forbidden', 'Only command can resend an urgent order.');
+      }
+      const pending = unacknowledged(state, message);
+      const targets = command.payload.participantIds
+        ? command.payload.participantIds.filter((id) => pending.includes(id))
+        : pending;
+      if (targets.length === 0) {
+        throw new CommandRejectedError('invalid', 'Everyone has already acknowledged.');
+      }
+      return {
+        eventType: 'message.escalated',
+        payload: { messageId: message.id, participantIds: targets, escalatedAt: now, by: participantId },
       };
     }
 

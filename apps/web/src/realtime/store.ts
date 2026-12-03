@@ -5,6 +5,7 @@ import {
   type DroneCameraView,
   type IncidentEvent,
   type IncidentState,
+  type Message,
   type SocketCommandType,
   type TelemetryValue,
 } from '@lir/shared';
@@ -184,6 +185,14 @@ export interface RealtimeStoreState {
     camera?: DroneCameraView;
   }) => void;
   pausedVideoByDrone: Record<string, { message: string; canRequestStill: boolean }>;
+  /**
+   * Urgent orders pushed ahead of the event stream (on reconnect, and on
+   * escalation), so the takeover shows before any backlog is applied.
+   */
+  pendingUrgent: Record<string, Message>;
+  /** Bumped each time an urgent order is pushed again (escalation). */
+  urgentNudge: number;
+  addPendingUrgent: (messages: Message[], escalated: boolean) => void;
   videoFramesByDrone: Record<string, ReceivedVideoFrameState>;
   videoFramesByStream: Record<string, ReceivedVideoFrameState>;
   setVideoPaused: (
@@ -251,6 +260,15 @@ export function createRealtimeStore() {
     pausedVideoByDrone: {},
     videoFramesByDrone: {},
     videoFramesByStream: {},
+    pendingUrgent: {},
+    urgentNudge: 0,
+
+    addPendingUrgent: (messages, escalated) =>
+      set((state) => {
+        const next = { ...state.pendingUrgent };
+        for (const message of messages) next[message.id] = message;
+        return { pendingUrgent: next, ...(escalated ? { urgentNudge: state.urgentNudge + 1 } : {}) };
+      }),
 
     reset: (incidentId = null) =>
       set({
@@ -271,6 +289,8 @@ export function createRealtimeStore() {
         pausedVideoByDrone: {},
         videoFramesByDrone: {},
         videoFramesByStream: {},
+        pendingUrgent: {},
+        urgentNudge: 0,
       }),
 
     setConnectionState: (connectionState, quality) =>

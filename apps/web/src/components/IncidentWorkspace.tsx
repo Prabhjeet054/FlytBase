@@ -57,6 +57,8 @@ import { ZoneChangeWatcher } from '../annotations/ZoneChangeBanner';
 import { MessagingPanel, type MessageSendInput } from '../messaging/MessagingPanel';
 import { MessagingContext, useMessagingActions, type MessagingActions } from '../messaging/MessagingContext';
 import { useMessageDelivery } from '../messaging/useMessageDelivery';
+import { UrgentTakeover } from '../messaging/UrgentTakeover';
+import { UrgentDeliveryPanel } from '../messaging/UrgentDeliveryPanel';
 
 const IncidentMap = lazy(() => import('../map/IncidentMap'));
 const InvitePeopleSheet = lazy(() => import('./InvitePeopleSheet'));
@@ -537,7 +539,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const [locationPromptVisible, setLocationPromptVisible] = useState(false);
   const [manualPlacementEnabled, setManualPlacementEnabled] = useState(false);
   const [debugStatsOpen, setDebugStatsOpen] = useState(false);
-  const [dismissedUrgentIds, setDismissedUrgentIds] = useState<string[]>([]);
   const [messagePrefill, setMessagePrefill] = useState<{ text: string; token: number } | null>(
     null,
   );
@@ -557,8 +558,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
   const realtimeParticipants = useRealtimeStore((state) => state.incidentState.participants);
   const realtimeDrones = useRealtimeStore((state) => state.incidentState.drones);
   const droneTrails = useRealtimeStore((state) => state.droneTrails);
-  const realtimeMessages = useRealtimeStore((state) => state.incidentState.messages);
-  const realtimeReceipts = useRealtimeStore((state) => state.incidentState.receipts);
   const presenceMeta = useRealtimeStore((state) => state.presenceMeta);
   const addToast = useUiStore((state) => state.addToast);
   const [viewingShareId, setViewingShareId] = useState<string | null>(null);
@@ -1045,26 +1044,6 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
     isOperator || selfParticipant?.role === 'owner' || selfParticipant?.role === 'commander';
   const inviteSessionToken = canManageInvites ? incidentSessionToken : null;
   const photoTeams = (stateQuery.data?.teams ?? []).map((team) => team.name);
-  const activeUrgentRaw = Object.values(realtimeMessages)
-    .filter(
-      (message) =>
-        message.priority === 'urgent' &&
-        message.from !== selfParticipant?.id &&
-        !dismissedUrgentIds.includes(message.id) &&
-        !(selfParticipant?.id && realtimeReceipts[message.id]?.[selfParticipant.id]?.ackedAt),
-    )
-    .sort((left, right) => right.createdAt - left.createdAt)[0];
-  const activeUrgentMessage = activeUrgentRaw
-    ? {
-        id: activeUrgentRaw.id,
-        body: activeUrgentRaw.body,
-        senderName:
-          realtimeParticipants[activeUrgentRaw.from]?.displayName ??
-          stateQuery.data?.participants.find((p) => p.id === activeUrgentRaw.from)?.displayName ??
-          'Command',
-        createdAt: activeUrgentRaw.createdAt,
-      }
-    : undefined;
 
   function handleShareAction(action: string) {
     setShareOpen(false);
@@ -1708,21 +1687,38 @@ export function IncidentWorkspace({ mode }: { mode: WorkspaceMode }) {
         </div>
       )}
 
-      {(alertOpen || Boolean(activeUrgentMessage)) && (
-        <FullScreenAlert
-          urgentMessage={activeUrgentMessage}
-          incidentTitle={incident.title}
-          onClose={() => {
-            setAlertOpen(false);
-            if (activeUrgentMessage) {
-              setDismissedUrgentIds((prev) =>
-                prev.includes(activeUrgentMessage.id) ? prev : [...prev, activeUrgentMessage.id],
-              );
-              void realtimeClientRef.current?.sendCommand('receipt.update', {
-                messageId: activeUrgentMessage.id,
-                ackedAt: Date.now(),
-              });
-            }
+      {alertOpen && (
+        <FullScreenAlert incidentTitle={incident.title} onClose={() => setAlertOpen(false)} />
+      )}
+      <UrgentTakeover
+        {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+        incidentTitle={incident.title}
+        onSeen={(message) => {
+          const at = Math.round(serverNow());
+          void realtimeClientRef.current?.sendCommand('receipt.update', {
+            messageId: message.id,
+            deliveredAt: at,
+            readAt: at,
+          });
+        }}
+        onAcknowledge={(message) => {
+          const at = Math.round(serverNow());
+          void realtimeClientRef.current?.sendCommand('receipt.update', {
+            messageId: message.id,
+            deliveredAt: at,
+            readAt: at,
+            ackedAt: at,
+          });
+        }}
+      />
+      {canManageInvites && (
+        <UrgentDeliveryPanel
+          {...(selfParticipant?.id ? { selfParticipantId: selfParticipant.id } : {})}
+          onResend={(messageId, participantIds) => {
+            void realtimeClientRef.current?.sendCommand('message.resend', {
+              messageId,
+              ...(participantIds ? { participantIds } : {}),
+            });
           }}
         />
       )}

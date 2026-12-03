@@ -165,6 +165,18 @@ export {
 } from './annotations/staging.js';
 export type { RoadLike, StagingAssessment, WindReading } from './annotations/staging.js';
 export {
+  NO_SIGNAL_AFTER_MS,
+  URGENT_ESCALATE_AFTER_MS,
+  URGENT_MAX_CHARS,
+  URGENT_TEMPLATES,
+  isUrgentOrder,
+  pendingUrgentFor,
+  unacknowledged,
+  urgentDelivery,
+  urgentRecipients,
+} from './messaging/urgent.js';
+export type { DeliveryState, RecipientDelivery } from './messaging/urgent.js';
+export {
   audienceLabel,
   callsignRefs,
   eventVisibleTo,
@@ -266,6 +278,7 @@ export {
   liveShareStoppedPayloadSchema,
   liveShareRequestedPayloadSchema,
   groupCreatedPayloadSchema,
+  messageEscalatedPayloadSchema,
   liveShareDeclinedPayloadSchema,
   liveShareStopReasonSchema,
   mediaSharedPayloadSchema,
@@ -350,7 +363,7 @@ export {
   messageSchema,
 } from './schemas/message.js';
 export type { Audience, Message, MessageContext, MessagePriority } from './schemas/message.js';
-export { participantRoleSchema, participantSchema } from './schemas/participant.js';
+export { participantRoleSchema, participantSchema, phoneNumberSchema } from './schemas/participant.js';
 export type { Participant, ParticipantRole } from './schemas/participant.js';
 export { positionSchema } from './schemas/position.js';
 export type { Position } from './schemas/position.js';
@@ -389,6 +402,7 @@ export {
   liveShareDeclineCommandPayloadSchema,
 
   messageSendCommandPayloadSchema,
+  messageResendCommandPayloadSchema,
   messageSendPayloadSchema,
   positionSampleCommandPayloadSchema,
   positionSamplePayloadSchema,

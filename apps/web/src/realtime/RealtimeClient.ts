@@ -3,6 +3,7 @@ import type {
   EventsBatchPayload,
   IncidentEvent,
   IncidentState,
+  Message,
   SnapshotPayload,
   SocketCommandOf,
   SocketCommandReply,
@@ -475,6 +476,12 @@ export class RealtimeClient {
         this.inFlightRangeFrom = null;
         void this.flushOutbox();
       }
+    });
+
+    socket.on('urgent.pending', (raw: unknown) => {
+      const payload = raw as { messages?: Message[]; escalated?: boolean };
+      const messages = (payload.messages ?? []).filter((message) => message.incidentId === this.incidentId);
+      if (messages.length > 0) this.store.getState().addPendingUrgent(messages, payload.escalated === true);
     });
 
     socket.on('incident-event.thinned', (raw: unknown) => {

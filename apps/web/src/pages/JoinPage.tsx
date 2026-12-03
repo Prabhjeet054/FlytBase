@@ -35,6 +35,7 @@ export function JoinPage() {
     return organizations.includes(savedOrganization) ? savedOrganization : 'Other';
   });
   const [team, setTeam] = useState('');
+  const [phone, setPhone] = useState(() => savedValue('join-phone'));
   const [role, setRole] = useState<'field' | 'remote'>('field');
   const [code, setCode] = useState('');
   const navigate = useNavigate();
@@ -56,6 +57,7 @@ export function JoinPage() {
         navigator.maxTouchPoints > 0 && !window.matchMedia('(min-width: 1024px)').matches;
       window.localStorage.setItem('join-name', name.trim());
       window.localStorage.setItem('join-organization', organization.trim());
+      window.localStorage.setItem('join-phone', phone.trim());
       return joinIncident(
         {
           ...(codeEntry ? { code: code.trim().toUpperCase() } : { token }),
@@ -64,6 +66,7 @@ export function JoinPage() {
           role,
           team: team.trim() || undefined,
           deviceKind: isTouchDevice ? 'phone' : 'desktop',
+          ...(phone.trim() ? { phone: phone.trim() } : {}),
         },
         sessionToken,
       );
@@ -251,6 +254,17 @@ export function JoinPage() {
             placeholder="e.g. Engine 2"
             value={team}
             onChange={(event) => setTeam(event.target.value)}
+          />
+          <label htmlFor="responder-phone">Phone number (optional, so command can call you)</label>
+          <input
+            id="responder-phone"
+            type="tel"
+            autoComplete="tel"
+            inputMode="tel"
+            placeholder="e.g. +1 555 0100"
+            pattern="\+?[0-9][0-9 ()\-]{4,23}"
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
           />
           {(joinMutation.error || (token && previewQuery.error)) && (
             <p className="form-error" role="alert">
